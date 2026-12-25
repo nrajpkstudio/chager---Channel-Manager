@@ -1,0 +1,6 @@
+{
+  "name": "@chager/adapters",
+  "private": true,
+  "type": "module",
+  "exports": "./index.ts"
+}

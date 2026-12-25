@@ -1,0 +1,9 @@
+{
+  "name": "Chager Hospitality",
+  "short_name": "Chager",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAFAFA",
+  "theme_color": "#11675d",
+  "icons": [{ "src": "/mark.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

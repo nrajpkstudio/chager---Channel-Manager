@@ -1,0 +1,6 @@
+{
+  "name": "@chager/ari-engine",
+  "private": true,
+  "type": "module",
+  "exports": "./index.ts"
+}
