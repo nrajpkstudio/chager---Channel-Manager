@@ -180,7 +180,7 @@ export default function Page() {
               }
             }}
           >
-            <h1>Chager</h1>
+            <h1>Guestfrom</h1>
             <input name="user" placeholder="User" required />
             <input name="password" type="password" placeholder="Password" required />
             <input name="code" placeholder="Authenticator code" required />
@@ -312,7 +312,7 @@ export default function Page() {
       <header className="top">
         <div className="brand">
           <i />
-          Chager
+          Guestfrom
         </div>
         <button className="mobile" aria-label="Menu" onClick={() => toggle(!menu)}>
           <Menu />

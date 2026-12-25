@@ -33,7 +33,7 @@ it('uses password and TOTP, protects mobile operations and isolates device token
       method: 'POST',
       url,
       payload,
-      headers: { 'x-chager': '1', ...(token ? { authorization: 'Bearer ' + token } : {}) },
+      headers: { 'x-guestfrom': '1', ...(token ? { authorization: 'Bearer ' + token } : {}) },
     })
   try {
     await tenant(f.org, (t) =>

@@ -1,7 +1,7 @@
 import { fireEvent, screen, renderRouter, waitFor } from 'expo-router/testing-library'
 import * as Local from 'expo-local-authentication'
 import * as SecureStore from 'expo-secure-store'
-import type { Workspace } from '@chager/shared'
+import type { Workspace } from '@guestfrom/shared'
 import { origin } from '../src/client'
 
 jest.mock('../global.css', () => ({}))
@@ -188,11 +188,11 @@ it('uses secure storage for opt-in login and clears it on logout', async () => {
   await screen.findByText('Welcome back')
   expect(calls[0]).toEqual({ user: 'desk', password: 'example password', code: '123456' })
   expect(SecureStore.setItemAsync).toHaveBeenCalledWith(
-    'chager.session',
+    'guestfrom.session',
     JSON.stringify({ ...session, origin }),
     expect.anything(),
   )
-  expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith('chager.session')
+  expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith('guestfrom.session')
 })
 it('blocks a single vacant night in two taps', async () => {
   await open()

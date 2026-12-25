@@ -1,7 +1,7 @@
 import '@fontsource-variable/inter'
 import './style.css'
 export const metadata = {
-  title: 'Chager · Hospitality workspace',
+  title: 'Guestfrom · Hospitality workspace',
   description: 'Reservations, rates and guest conversations',
   manifest: '/manifest.webmanifest',
 }

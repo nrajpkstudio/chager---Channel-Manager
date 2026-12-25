@@ -5,7 +5,7 @@ export const redisUrl = () => process.env.REDIS_URL ?? 'redis://localhost:6379'
 export function cache() {
   if (client) return client
   client = new Redis(redisUrl(), {
-    keyPrefix: 'chager:',
+    keyPrefix: 'guestfrom:',
     maxRetriesPerRequest: 1,
     connectTimeout: 3000,
     commandTimeout: 3000,

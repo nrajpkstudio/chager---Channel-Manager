@@ -4,7 +4,7 @@ import * as Device from 'expo-device'
 import { Platform } from 'react-native'
 import * as SecureStore from 'expo-secure-store'
 import { register } from './client'
-const key = 'chager.expoPush'
+const key = 'guestfrom.expoPush'
 export async function enablePush(token: string) {
   const platform = Platform.OS
   if (!Device.isDevice || isRunningInExpoGo() || (platform !== 'ios' && platform !== 'android'))

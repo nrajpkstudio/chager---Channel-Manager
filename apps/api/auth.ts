@@ -1,4 +1,4 @@
-import { api, credentials } from '@chager/shared'
+import { api, credentials } from '@guestfrom/shared'
 import { z } from 'zod'
 import { randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
@@ -43,7 +43,7 @@ async function current(req: FastifyRequest): Promise<Session> {
   const token =
     auth !== undefined
       ? auth.match(/^Bearer (\S+)$/i)?.[1]
-      : req.headers.cookie?.match(/(?:^|; )chager=([^;]+)/)?.[1]
+      : req.headers.cookie?.match(/(?:^|; )guestfrom=([^;]+)/)?.[1]
   const [body, mac, extra] = token?.split('.') ?? []
   if (!body || !mac || extra !== undefined || !verify(secret('SESSION_KEY'), body, mac)) throw deny()
   const value = session.safeParse(JSON.parse(Buffer.from(body, 'base64url').toString())).data
@@ -130,7 +130,7 @@ async function authenticate(req: FastifyRequest, input: z.infer<typeof credentia
   return { user: account.user, org: account.org }
 }
 const cookie = (value: string, age: number) =>
-  `chager=${value}; Secure; HttpOnly; SameSite=Strict; Max-Age=${age}; Path=/`
+  `guestfrom=${value}; Secure; HttpOnly; SameSite=Strict; Max-Age=${age}; Path=/`
 export async function login(app: FastifyInstance) {
   app.post(api.login.path, async (req) => {
     const input = api.login.input.parse(req.body)

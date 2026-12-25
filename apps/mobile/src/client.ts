@@ -1,4 +1,4 @@
-import { api, type Change, type Login, type PushRegistration } from '@chager/shared'
+import { api, type Change, type Login, type PushRegistration } from '@guestfrom/shared'
 import { Platform } from 'react-native'
 
 export const origin = (
@@ -20,7 +20,7 @@ async function request<T>(
       credentials: 'omit',
       signal: controller.signal,
       headers: {
-        'x-chager': '1',
+        'x-guestfrom': '1',
         ...(body ? { 'Content-Type': 'application/json' } : {}),
         ...(token ? { Authorization: 'Bearer ' + token } : {}),
       },

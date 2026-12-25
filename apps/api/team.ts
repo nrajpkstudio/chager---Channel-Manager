@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { Secret, TOTP } from 'otpauth'
 import { z } from 'zod'
-import { role } from '@chager/shared'
+import { role } from '@guestfrom/shared'
 import { audit } from '../../packages/audit'
 import { allow } from '../../packages/cache'
 import { tenant, type Tx } from '../../packages/db'
@@ -177,7 +177,7 @@ export async function team(app: FastifyInstance) {
           sealed,
         ]),
       )
-      return { otpauth: new TOTP({ issuer: 'Chager', label: invite.user_id, secret }).toString() }
+      return { otpauth: new TOTP({ issuer: 'Guestfrom', label: invite.user_id, secret }).toString() }
     }
     if (!invite.otp) throw deny('Set up the authenticator first', 409)
     if (!(await allow('accept:' + invite.id, 6, 60))) throw deny('Wait a minute', 429)

@@ -1,4 +1,4 @@
-# Chager
+# Guestfrom
 
 Multi-tenant channel manager and property management workspace. The monorepo contains a Next.js 15 web app, Fastify API, BullMQ worker and shared PostgreSQL, inventory, security and channel adapter packages.
 
@@ -15,7 +15,7 @@ pnpm dev
 The web app listens on loopback port 3000 and proxies `/api` to Fastify on port 4000. Turbo starts all three processes. Stop any running production web server and worker before starting another copy. In development, an empty demo workspace is seeded with fictional stays. The UI opens as the demo owner. Keep this instance private.
 
 - Set `DATABASE_URL` to the local `channel_manager` database on port 5432 as `saas_admin`. Set `REDIS_URL` to a dedicated local Redis on port 6379. Use a private environment manager for secrets. The tools inherit exported variables.
-- `pnpm native` checks PostgreSQL and Redis and starts installed services with the system service commands. This cloud image lacked both system services. On a bare Linux image the installer builds checksum-verified PostgreSQL 16.13 with btree_gist and Redis 7.4.2 from source using curl, GCC, make and tar. These loopback-only builds are for local development. Set `CHAGER_NATIVE_HOME` to a writable absolute path to change the default `/workspace/.bin`.
+- `pnpm native` checks PostgreSQL and Redis and starts installed services with the system service commands. This cloud image lacked both system services. On a bare Linux image the installer builds checksum-verified PostgreSQL 16.13 with btree_gist and Redis 7.4.2 from source using curl, GCC, make and tar. These loopback-only builds are for local development. Set `GUESTFROM_NATIVE_HOME` to a writable absolute path to change the default `/workspace/.bin`.
 - `pnpm migrate` applies checksummed Drizzle SQL and custom migrations in order under a transaction advisory lock. `pnpm seed` is idempotent. `pnpm db:setup` combines native startup, migrations and demo seeding. Use migrations alone against a prepared deployment database.
 - The default `KMS_MODE=local_mock` generates local 256-bit keys in the ignored `.local/` directory on first use. Keep the key material private and back it up separately from the data. Removing it makes existing encrypted credentials unreadable.
 - The workspace uses the database and Redis directly. In a new shell with an incompatible fallback pnpm, prepend `/workspace/.bin/node_modules/.bin` to PATH.

@@ -12,8 +12,8 @@ export function Connect({ data, done }: { data: Data; done: () => void }) {
     [error, fail] = useState('')
   useEffect(() => {
     function receive(e: MessageEvent) {
-      if (e.origin !== location.origin || !e.data?.chager) return
-      const s = String(e.data.chager)
+      if (e.origin !== location.origin || !e.data?.guestfrom) return
+      const s = String(e.data.guestfrom)
       set(s)
       api<Review>('oauth/review/' + encodeURIComponent(s))
         .then(show)
@@ -39,7 +39,7 @@ export function Connect({ data, done }: { data: Data; done: () => void }) {
             onClick={() => {
               const popup = window.open(
                 '/api/oauth/start/' + n,
-                'chager-connect',
+                'guestfrom-connect',
                 'width=530,height=630',
               )
               if (!popup) fail('Allow pop-ups to continue')

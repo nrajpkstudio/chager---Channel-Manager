@@ -1,6 +1,6 @@
 import { FlatList, Pressable, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { housekeeping, type Unit, type Stay } from '@chager/shared'
+import { housekeeping, type Unit, type Stay } from '@guestfrom/shared'
 import { useAuth } from '../../src/session'
 import { useWorkspace } from '../../src/workspace'
 import { tabular, Button, Card, Heading, Pill, Section, dateLabel } from '../../src/ui'

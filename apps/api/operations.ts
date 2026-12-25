@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { changeSchema, canChange, type Change } from '@chager/shared'
+import { changeSchema, canChange, type Change } from '@guestfrom/shared'
 import {
   assign,
   shift,

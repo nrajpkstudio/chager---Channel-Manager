@@ -1,5 +1,5 @@
 {
-  "name": "@chager/log",
+  "name": "@guestfrom/log",
   "private": true,
   "type": "module",
   "exports": "./index.ts"

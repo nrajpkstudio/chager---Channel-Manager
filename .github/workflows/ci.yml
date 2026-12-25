@@ -21,12 +21,12 @@ jobs:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_USER: chager_owner
+          POSTGRES_USER: guestfrom_owner
           POSTGRES_PASSWORD: ci-only
-          POSTGRES_DB: chager
+          POSTGRES_DB: guestfrom
         ports: ['5432:5432']
         options: >-
-          --health-cmd "pg_isready -U chager_owner -d chager" --health-interval 2s --health-timeout 5s --health-retries 30
+          --health-cmd "pg_isready -U guestfrom_owner -d guestfrom" --health-interval 2s --health-timeout 5s --health-retries 30
       redis:
         image: redis:7.4
         ports: ['6379:6379']
@@ -34,8 +34,8 @@ jobs:
           --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 5s --health-retries 30
     env:
       # The application login owns nothing, so a missing grant or tenant policy fails here first.
-      DATABASE_URL: postgresql://chager_app:ci-only@127.0.0.1:5432/chager
-      MIGRATION_DATABASE_URL: postgresql://chager_owner:ci-only@127.0.0.1:5432/chager
+      DATABASE_URL: postgresql://guestfrom_app:ci-only@127.0.0.1:5432/guestfrom
+      MIGRATION_DATABASE_URL: postgresql://guestfrom_owner:ci-only@127.0.0.1:5432/guestfrom
       REDIS_URL: redis://127.0.0.1:6379
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -48,7 +48,7 @@ jobs:
       - name: Create the application login and an upgrade database
         run: |
           psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 \
-            -c "create role chager_app login password 'ci-only'" \
+            -c "create role guestfrom_app login password 'ci-only'" \
             -c 'create database upgrade'
       - name: Migrate an empty database, twice
         run: |
@@ -56,7 +56,7 @@ jobs:
           pnpm migrate
       - name: Upgrade a database from the previous schema
         env:
-          MIGRATION_DATABASE_URL: postgresql://chager_owner:ci-only@127.0.0.1:5432/upgrade
+          MIGRATION_DATABASE_URL: postgresql://guestfrom_owner:ci-only@127.0.0.1:5432/upgrade
         run: |
           MIGRATE_THROUGH=0003_mobile_push.sql pnpm migrate
           pnpm migrate
@@ -69,20 +69,20 @@ jobs:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_USER: chager_owner
+          POSTGRES_USER: guestfrom_owner
           POSTGRES_PASSWORD: ci-only
-          POSTGRES_DB: chager
+          POSTGRES_DB: guestfrom
         ports: ['5432:5432']
         options: >-
-          --health-cmd "pg_isready -U chager_owner -d chager" --health-interval 2s --health-timeout 5s --health-retries 30
+          --health-cmd "pg_isready -U guestfrom_owner -d guestfrom" --health-interval 2s --health-timeout 5s --health-retries 30
       redis:
         image: redis:7.4
         ports: ['6379:6379']
         options: >-
           --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 5s --health-retries 30
     env:
-      DATABASE_URL: postgresql://chager_app:ci-only@127.0.0.1:5432/chager
-      MIGRATION_DATABASE_URL: postgresql://chager_owner:ci-only@127.0.0.1:5432/chager
+      DATABASE_URL: postgresql://guestfrom_app:ci-only@127.0.0.1:5432/guestfrom
+      MIGRATION_DATABASE_URL: postgresql://guestfrom_owner:ci-only@127.0.0.1:5432/guestfrom
       REDIS_URL: redis://127.0.0.1:6379
       CHROMIUM_PATH: /usr/bin/google-chrome
     steps:
@@ -95,7 +95,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Prepare the demo workspace
         run: |
-          psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 -c "create role chager_app login password 'ci-only'"
+          psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 -c "create role guestfrom_app login password 'ci-only'"
           pnpm migrate
           pnpm seed
           pnpm --filter web build

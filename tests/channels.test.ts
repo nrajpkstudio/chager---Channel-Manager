@@ -404,7 +404,7 @@ it('P22 connection state is one-use, short-lived, bound to its person and shared
         method: 'POST',
         url: '/oauth/complete',
         payload: { state: s, code: 'abc' },
-        headers: { 'x-chager': '1', authorization: 'Bearer ' + c.tokens[user] },
+        headers: { 'x-guestfrom': '1', authorization: 'Bearer ' + c.tokens[user] },
       })
     // No token endpoint is configured, so the winner fails later; everyone else finds the state already gone.
     const raced = await Promise.all(

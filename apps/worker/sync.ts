@@ -251,7 +251,7 @@ export function distribution(org: string, providers: Record<string, Adapter | un
   const worker = new Worker<Batch>(
     name,
     async (job) => {
-      await trace.getTracer('chager').startActiveSpan('ari.push', async (active) => {
+      await trace.getTracer('guestfrom').startActiveSpan('ari.push', async (active) => {
         try {
           await dispatch(org, job.data, providers, {
             last: job.attemptsMade >= attempts - 1,
@@ -313,7 +313,7 @@ export function distribution(org: string, providers: Record<string, Adapter | un
         .add('push', b, {
           jobId: b.ids[0],
           attempts,
-          backoff: { type: 'chager' },
+          backoff: { type: 'guestfrom' },
           // Bookings overtake a year of price edits.
           ...(slow ? { priority: 10 } : {}),
           removeOnComplete: true,

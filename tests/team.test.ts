@@ -16,7 +16,7 @@ const code = (uri: string) => {
   if (!('generate' in parsed)) throw Error('Not an authenticator')
   return parsed.generate()
 }
-const anonymous = { 'x-chager': '1' }
+const anonymous = { 'x-guestfrom': '1' }
 it('L04 invites, activates, changes and removes a member, ending their access everywhere', async () => {
   const f = await fixture(),
     c = await client(f.org, { boss: 'owner', admin: 'admin', desk: 'front_desk' })

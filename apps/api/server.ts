@@ -1,6 +1,6 @@
 import Fastify from 'fastify'
 import type { ServerResponse } from 'node:http'
-import { api, changeSchema } from '@chager/shared'
+import { api, changeSchema } from '@guestfrom/shared'
 import { ZodError } from 'zod'
 import { cache } from '../../packages/cache'
 import { production } from '../../packages/config'
@@ -64,7 +64,7 @@ export function buildApi() {
         reply.headers({
           'Access-Control-Allow-Origin': origin,
           'Access-Control-Allow-Credentials': 'true',
-          'Access-Control-Allow-Headers': 'content-type, x-chager, authorization',
+          'Access-Control-Allow-Headers': 'content-type, x-guestfrom, authorization',
           'Access-Control-Allow-Methods': 'GET, POST',
           'Access-Control-Max-Age': '600',
         })
@@ -76,7 +76,7 @@ export function buildApi() {
       req.method === 'POST' &&
       !hook &&
       !req.url.startsWith('/oauth/approve') &&
-      req.headers['x-chager'] !== '1'
+      req.headers['x-guestfrom'] !== '1'
     )
       return reply.code(403).send({ error: 'Missing request header' })
   })

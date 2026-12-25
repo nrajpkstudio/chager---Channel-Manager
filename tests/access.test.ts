@@ -18,10 +18,10 @@ const live = () => ({
   SESSION_KEY: random(),
   WEBHOOK_SECRET: random(),
   ORG_IDS: randomUUID(),
-  DATABASE_URL: 'postgresql://app@db.internal/chager',
+  DATABASE_URL: 'postgresql://app@db.internal/guestfrom',
   REDIS_URL: 'rediss://cache.internal:6379',
   KMS_MODE: 'aws',
-  KMS_KEY_ID: 'alias/chager',
+  KMS_KEY_ID: 'alias/guestfrom',
   APP_ORIGIN: 'https://app.example.com',
 })
 it('P01 accepts a complete production profile and names every missing or default value', () => {
@@ -67,7 +67,7 @@ it('P01 production has no demo sign-in, mock hook or simulated channel', async (
       method: 'POST',
       url: '/mobile/login',
       payload: { demo: true },
-      headers: { 'x-chager': '1' },
+      headers: { 'x-guestfrom': '1' },
     })
     expect(demo.statusCode).toBe(401)
     const hook = await c.app.inject({ method: 'POST', url: `/hooks/${f.org}/mock`, payload: {} })
@@ -275,14 +275,14 @@ it('P04 throttles and revokes sessions across instances', async () => {
       method: 'POST',
       url: '/login',
       payload: { user, password, code: otp.generate() },
-      headers: { 'x-chager': '1', 'x-forwarded-for': randomUUID().slice(0, 8) },
+      headers: { 'x-guestfrom': '1', 'x-forwarded-for': randomUUID().slice(0, 8) },
     })
   try {
     const ok = await login(c.app, 'pw')
     const cookie = String(ok.headers['set-cookie'])
     for (const flag of ['HttpOnly', 'Secure', 'SameSite=Strict']) expect(cookie).toContain(flag)
     const as = (app: typeof second, url: string, method: 'GET' | 'POST' = 'GET') =>
-      app.inject({ method, url, headers: { cookie: cookie.split(';')[0], 'x-chager': '1' } })
+      app.inject({ method, url, headers: { cookie: cookie.split(';')[0], 'x-guestfrom': '1' } })
     expect((await as(second, '/workspace')).statusCode).toBe(200)
     expect((await as(c.app, '/logout', 'POST')).statusCode).toBe(200)
     expect((await as(second, '/workspace')).statusCode).toBe(401)

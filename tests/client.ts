@@ -21,7 +21,7 @@ export async function client(org: string, roles: Record<string, string>) {
         method: 'POST',
         url,
         payload,
-        headers: { 'x-chager': '1', ...headers(user), ...extra },
+        headers: { 'x-guestfrom': '1', ...headers(user), ...extra },
       }),
     close: async () => {
       await app.close()

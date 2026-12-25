@@ -12,13 +12,13 @@ import {
 } from 'react-native'
 import * as Local from 'expo-local-authentication'
 import * as SecureStore from 'expo-secure-store'
-import { mobileSession, type Login, type Session } from '@chager/shared'
+import { mobileSession, type Login, type Session } from '@guestfrom/shared'
 import Feather from '@expo/vector-icons/Feather'
 import { Button, fieldStyle } from './ui'
 import { signIn, signOut, errorText, origin } from './client'
 import { disablePush } from './push'
 
-const key = 'chager.session'
+const key = 'guestfrom.session'
 const Auth = createContext<{
   session: Session | null
   start: (s: Session, lock: boolean) => void
@@ -99,7 +99,7 @@ export function LoginScreen() {
     try {
       if (!input) {
         const auth = await Local.authenticateAsync({
-          promptMessage: 'Unlock Chager',
+          promptMessage: 'Unlock Guestfrom',
           disableDeviceFallback: true,
           biometricsSecurityLevel: 'strong',
         })
@@ -152,7 +152,7 @@ export function LoginScreen() {
           <View className="rounded-2xl p-3 bg-teal">
             <Feather name="key" size={22} color="white" />
           </View>
-          <Text className="text-2xl font-semibold text-ink">Chager</Text>
+          <Text className="text-2xl font-semibold text-ink">Guestfrom</Text>
         </View>
         <Text accessibilityRole="header" className="text-4xl font-semibold text-ink tracking-tight">
           Welcome back

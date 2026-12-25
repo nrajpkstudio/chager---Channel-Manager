@@ -127,7 +127,7 @@ export async function connect(app: FastifyInstance) {
     if (local())
       return page(
         reply,
-        `<body style="font:16px system-ui;margin:12%;color:#182332"><small>CHAGER · LOCAL OAUTH SIMULATOR</small><h1>Connect ${name}</h1><p>Import sample listings and reservations into your development workspace.</p><form method="POST" action="/api/oauth/approve?state=${state}"><button style="background:#163f38;color:white;padding:14px;border:0;border-radius:10px">Allow access</button></form></body>`,
+        `<body style="font:16px system-ui;margin:12%;color:#182332"><small>Guestfrom · LOCAL OAUTH SIMULATOR</small><h1>Connect ${name}</h1><p>Import sample listings and reservations into your development workspace.</p><form method="POST" action="/api/oauth/approve?state=${state}"><button style="background:#163f38;color:white;padding:14px;border:0;border-radius:10px">Allow access</button></form></body>`,
       )
     const url = new URL(z.url({ protocol: /^https$/ }).parse(process.env.OAUTH_AUTHORIZE_URL))
     url.search = new URLSearchParams({
@@ -156,9 +156,9 @@ export async function connect(app: FastifyInstance) {
     return page(
       reply,
       '<p id="status">Connecting…</p>',
-      `fetch('/api/oauth/complete',{method:'POST',headers:{'Content-Type':'application/json','x-chager':'1'},body:${JSON.stringify(body)}})
-        .then(async r=>{const v=await r.json();if(!r.ok)throw Error(v.error);window.opener?.postMessage({chager:v.review},location.origin);
-        document.getElementById('status').textContent='Connected. Return to Chager.';window.close()})
+      `fetch('/api/oauth/complete',{method:'POST',headers:{'Content-Type':'application/json','x-guestfrom':'1'},body:${JSON.stringify(body)}})
+        .then(async r=>{const v=await r.json();if(!r.ok)throw Error(v.error);window.opener?.postMessage({guestfrom:v.review},location.origin);
+        document.getElementById('status').textContent='Connected. Return to Guestfrom.';window.close()})
         .catch(e=>{document.getElementById('status').textContent=e.message||'Connection failed'})`,
     )
   })

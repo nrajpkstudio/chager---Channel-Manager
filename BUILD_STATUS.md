@@ -1,4 +1,4 @@
-# Chager build checkpoints
+# Guestfrom build checkpoints
 
 1. Passed — PostgreSQL 16.13 + Redis 7.4.2 native. Drizzle migrations applied twice. Type check and Vitest exited 0 (3 tests). One booking, 49 exclusion violations, unfiltered RLS reads, forged writes and envelope integrity verified.
 2. Passed — Seven Vitest tests and type check exited 0. Adjacency, contention, nightly inventory, cycles, missing prices, markup, rounding and taxes verified.
@@ -12,7 +12,7 @@ Access control, channel delivery, inventory rules, billing events and team manag
 
 ## Native mobile checkpoint
 
-Chager mobile uses Expo SDK 55, React Native 0.83, Expo Router and NativeWind. The API and app import the same Zod contracts from `packages/shared`. The web app still uses its original cookie login. The worker still delivers queued replies through configured channel connections.
+Guestfrom mobile uses Expo SDK 55, React Native 0.83, Expo Router and NativeWind. The API and app import the same Zod contracts from `packages/shared`. The web app still uses its original cookie login. The worker still delivers queued replies through configured channel connections.
 
 **Verified on Linux against base `aed44d9` with local changes.** The native installer built PostgreSQL 16.13 and Redis 7.4.2. Migrations ran twice and the demo seed loaded. A live HTTP login and workspace read returned 15 rooms, 90 stays, six messages and two channel connections.
 
@@ -80,7 +80,7 @@ Scan the QR code with the iOS camera or Expo Go on Android. For a simulator or e
 
 ### EAS builds and push setup
 
-Run these commands from `apps/mobile`. Verify ownership of `com.chager.mobile` or change both identifiers in `app.json` before linking. Use an Expo account with access to the intended project.
+Run these commands from `apps/mobile`. Verify ownership of `com.guestfrom.mobile` or change both identifiers in `app.json` before linking. Use an Expo account with access to the intended project.
 
 ```sh
 npx eas-cli@latest login

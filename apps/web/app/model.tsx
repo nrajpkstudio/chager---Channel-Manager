@@ -105,7 +105,7 @@ export async function api<T>(route: string, data?: unknown): Promise<T> {
     data
       ? {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-chager': '1' },
+          headers: { 'Content-Type': 'application/json', 'x-guestfrom': '1' },
           body: JSON.stringify(data),
         }
       : { cache: 'no-store' },
