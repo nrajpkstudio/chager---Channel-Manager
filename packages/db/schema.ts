@@ -9,12 +9,14 @@ import {
   timestamp,
   jsonb,
   customType,
+  bigint,
   unique,
   primaryKey,
 } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
 const id = () => uuid().primaryKey().defaultRandom()
 const created = () => timestamp({ withTimezone: true }).defaultNow().notNull()
+const moment = () => timestamp({ withTimezone: true })
 const money = () => numeric({ precision: 12, scale: 2 })
 const range = customType<{ data: string }>({ dataType: () => 'daterange' })
 const tenant = () =>
@@ -32,6 +34,8 @@ export const organizations = pgTable('organizations', {
   timezone: text().default('UTC').notNull(),
   tax_percentage: money().default('0').notNull(),
   tourism_fee: money().default('0').notNull(),
+  seat_limit: integer(),
+  billing_updated_at: moment(),
 })
 export const members = pgTable(
   'organization_members',
@@ -53,6 +57,9 @@ export const properties = pgTable('properties', {
   photos: jsonb().default([]),
   amenities: jsonb().default([]),
   house_rules: text(),
+  timezone: text(),
+  tax_percentage: money(),
+  tourism_fee: money(),
 })
 export const types = pgTable('unit_types', {
   ...base(),
@@ -71,6 +78,7 @@ export const units = pgTable(
     unit_number: text().notNull(),
     status: text().default('active').notNull(),
     housekeeping_status: text().default('clean').notNull(),
+    assigned_housekeeper: text(),
   },
   (t) => [unique().on(t.unit_type_id, t.unit_number)],
 )
@@ -98,6 +106,7 @@ export const overrides = pgTable(
     closed_to_departure: boolean().default(false),
     stop_sell: boolean().default(false),
     extra_guest_fee: money().default('0'),
+    rule_id: uuid(),
     updated_at: created(),
   },
   (t) => [primaryKey({ columns: [t.rate_plan_id, t.stay_date] })],
@@ -108,7 +117,7 @@ export const reservations = pgTable(
     ...base(),
     property_id: uuid().notNull(),
     unit_type_id: uuid().notNull(),
-    assigned_unit_id: uuid().notNull(),
+    assigned_unit_id: uuid(),
     rate_plan_id: uuid(),
     channel_code: text().notNull(),
     external_reservation_id: text(),
@@ -124,6 +133,11 @@ export const reservations = pgTable(
     currency: text().default('USD').notNull(),
     raw_ota_payload: jsonb(),
     updated_at: created(),
+    hold_expires_at: moment(),
+    amount_paid: money().default('0').notNull(),
+    ota_revision: bigint({ mode: 'number' }),
+    ota_updated_at: moment(),
+    rule_id: uuid(),
   },
   (t) => [unique().on(t.organization_id, t.channel_code, t.external_reservation_id)],
 )
@@ -164,8 +178,9 @@ export const outbox = pgTable('ari_outbox', {
   end_date: date().notNull(),
   reason: text().notNull(),
   status: text().default('pending').notNull(),
-  processed_at: timestamp({ withTimezone: true }),
+  processed_at: moment(),
   job_id: text(),
+  target_delivery: uuid(),
 })
 export const inbox = pgTable(
   'webhook_inbox',
@@ -180,7 +195,8 @@ export const inbox = pgTable(
     payload: jsonb().notNull(),
     status: text().default('received').notNull(),
     error_message: text(),
-    processed_at: timestamp({ withTimezone: true }),
+    processed_at: moment(),
+    claimed_at: moment(),
   },
   (t) => [unique().on(t.organization_id, t.provider_code, t.external_event_id)],
 )
@@ -192,12 +208,22 @@ export const logs = pgTable('sync_audit_logs', {
   response_payload: jsonb(),
   http_status: integer(),
   latency_ms: integer(),
+  correlation_id: uuid(),
+  retry_count: integer().default(0).notNull(),
+  method: text(),
+  path: text(),
+  delivery_id: uuid(),
 })
 export const audit = pgTable('audit_events', {
   ...base(),
   actor: text().notNull(),
   action: text().notNull(),
   detail: jsonb(),
+  ip: text(),
+  user_agent: text(),
+  target_id: text(),
+  before: jsonb(),
+  after: jsonb(),
 })
 export const messages = pgTable(
   'messages',
@@ -212,11 +238,103 @@ export const messages = pgTable(
     attempts: integer().default(0).notNull(),
     scheduled_at: created(),
     status: text().notNull(),
+    claimed_at: moment(),
   },
   (t) => [unique().on(t.organization_id, t.message_id)],
 )
 export const subscriptions = pgTable(
   'subscriptions',
-  { ...base(), endpoint: text().notNull(), subscription: jsonb().notNull() },
+  { ...base(), endpoint: text().notNull(), subscription: jsonb().notNull(), user_id: text() },
   (t) => [unique().on(t.organization_id, t.endpoint)],
 )
+export const memberProperties = pgTable(
+  'member_properties',
+  { organization_id: tenant(), user_id: text().notNull(), property_id: uuid().notNull() },
+  (t) => [primaryKey({ columns: [t.organization_id, t.user_id, t.property_id] })],
+)
+export const invites = pgTable('member_invites', {
+  ...base(),
+  user_id: text().notNull(),
+  role: text().notNull(),
+  properties: uuid().array().notNull(),
+  token_hash: text().notNull().unique(),
+  otp: jsonb(),
+  invited_by: text().notNull(),
+  expires_at: moment().notNull(),
+  accepted_at: moment(),
+})
+export const memberCredentials = pgTable(
+  'member_credentials',
+  {
+    organization_id: tenant(),
+    user_id: text().notNull().unique(),
+    salt: text().notNull(),
+    hash: text().notNull(),
+    otp: jsonb().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.organization_id, t.user_id] })],
+)
+export const deliveries = pgTable('ari_deliveries', {
+  ...base(),
+  updated_at: created(),
+  job_id: text().notNull(),
+  unit_type_id: uuid().notNull(),
+  start_date: date().notNull(),
+  end_date: date().notNull(),
+  channel_connection_id: uuid(),
+  external_room_id: text(),
+  external_rate_id: text(),
+  status: text().notNull(),
+  attempts: integer().default(0).notNull(),
+  http_status: integer(),
+  last_error: text(),
+  resolved_at: moment(),
+})
+export const alerts = pgTable('staff_alerts', {
+  ...base(),
+  severity: text().notNull(),
+  kind: text().notNull(),
+  message: text().notNull(),
+  subject: text(),
+  acknowledged_at: moment(),
+  acknowledged_by: text(),
+})
+export const drift = pgTable('drift_reports', {
+  ...base(),
+  run_id: uuid().notNull(),
+  channel_connection_id: uuid().notNull(),
+  kind: text().notNull(),
+  subject: text().notNull(),
+  day: date(),
+  local: jsonb(),
+  remote: jsonb(),
+})
+export const payments = pgTable(
+  'payments',
+  {
+    ...base(),
+    updated_at: created(),
+    reservation_id: uuid().notNull(),
+    session_id: text().notNull(),
+    payment_intent: text(),
+    amount: money().notNull(),
+    refunded: money().default('0').notNull(),
+    currency: text().notNull(),
+    status: text().default('open').notNull(),
+  },
+  (t) => [unique().on(t.organization_id, t.session_id)],
+)
+export const rules = pgTable('recurring_rules', {
+  ...base(),
+  kind: text().notNull(),
+  name: text().notNull(),
+  rrule: text().notNull(),
+  start_date: date().notNull(),
+  nights: integer().notNull(),
+  unit_id: uuid(),
+  rate_plan_id: uuid(),
+  price: money(),
+  min_stay: integer().default(1).notNull(),
+  active: boolean().default(true).notNull(),
+  materialized_until: date(),
+})

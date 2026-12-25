@@ -1,0 +1,51 @@
+import { z } from 'zod'
+export type Env = Record<string, string | undefined>
+export const demoOrg = 'a1111111-1111-4111-8111-111111111111'
+export const production = (env: Env = process.env) => env.NODE_ENV === 'production'
+const key = (value: string) => Buffer.from(value, 'base64').length === 32
+const local = (value: string) =>
+  ['localhost', '127.0.0.1', '[::1]', ''].includes(URL.parse(value)?.hostname ?? '')
+export function productionProblems(env: Env, service: 'api' | 'worker'): string[] {
+  if (!production(env)) return []
+  const problems: string[] = []
+  const need = (name: string, valid: (value: string) => boolean, rule: string) => {
+    const value = env[name]
+    if (!value) problems.push(name + ' is missing')
+    else if (!valid(value)) problems.push(name + ' ' + rule)
+  }
+  need('SESSION_KEY', key, 'must encode 32 random bytes as base64')
+  need('WEBHOOK_SECRET', key, 'must encode 32 random bytes as base64')
+  if (env.SESSION_KEY && env.SESSION_KEY === env.WEBHOOK_SECRET)
+    problems.push('SESSION_KEY and WEBHOOK_SECRET must differ')
+  need(
+    'ORG_IDS',
+    (v) => v.split(',').every((id) => z.uuid().safeParse(id.trim()).success && id.trim() !== demoOrg),
+    'must list real tenant IDs, never the demo tenant',
+  )
+  need(
+    'DATABASE_URL',
+    (v) => /^postgres(ql)?:$/.test(URL.parse(v)?.protocol ?? ''),
+    'is not a PostgreSQL URL',
+  )
+  need('REDIS_URL', (v) => /^rediss?:$/.test(URL.parse(v)?.protocol ?? ''), 'is not a Redis URL')
+  for (const name of ['DATABASE_URL', 'REDIS_URL'])
+    if (env[name] && local(env[name]) && env.ALLOW_LOOPBACK_SERVICES !== '1')
+      problems.push(
+        name + ' points at the development default (set ALLOW_LOOPBACK_SERVICES=1 for a local proxy)',
+      )
+  if (env.KMS_MODE !== 'aws') problems.push('KMS_MODE must be aws')
+  if (!env.KMS_KEY_ID) problems.push('KMS_KEY_ID is missing')
+  if (service === 'api')
+    need(
+      'APP_ORIGIN',
+      (v) => URL.parse(v)?.protocol === 'https:' && URL.parse(v)?.origin === v,
+      'must be an https origin',
+    )
+  return problems
+}
+export function enforce(service: 'api' | 'worker') {
+  const problems = productionProblems(process.env, service)
+  if (!problems.length) return
+  for (const problem of problems) console.error('Refusing to start: ' + problem)
+  process.exit(1)
+}

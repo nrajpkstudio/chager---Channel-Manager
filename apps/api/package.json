@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx main.ts"
+    "dev": "tsx main.ts",
+    "build": "esbuild main.ts --bundle --platform=node --target=node24 --format=esm --packages=external --alias:@chager/shared=../../packages/shared/index.ts --sourcemap --outfile=dist/main.js",
+    "start": "NODE_ENV=production node --enable-source-maps dist/main.js"
   },
   "dependencies": {
     "@chager/shared": "workspace:*"

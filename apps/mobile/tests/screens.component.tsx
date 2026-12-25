@@ -55,12 +55,14 @@ const demo: Workspace = {
     {
       id,
       unit: id,
+      type: id,
       start: '2026-05-03',
       end: '2026-05-04',
       guest: 'Ada',
       channel: 'Direct',
       status: 'confirmed',
       amount: 180,
+      paid: 0,
       currency: 'USD',
     },
   ],
@@ -78,17 +80,29 @@ const demo: Workspace = {
   channels: [{ id, name: 'Airbnb', provider: 'mock', status: 'active', rooms: 1, markup: 0 }],
   logs: [],
   health: { pending: 0, failed: 1, stamp: null },
+  tasks: [],
+  alerts: [
+    {
+      id,
+      severity: 'high',
+      kind: 'overbooked',
+      message: 'No free room for a guest',
+      stamp: '2026-05-03T04:00:00.000Z',
+    },
+  ],
 }
 const session = { token: 'saved', expires: Date.now() + 3600000 }
 const calls: unknown[] = []
+let served = demo
 beforeEach(() => {
   jest.clearAllMocks()
   calls.length = 0
+  served = demo
   jest.mocked(SecureStore.getItemAsync).mockResolvedValue(null)
   jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
     if (init?.body) calls.push(JSON.parse(String(init.body)))
     const data = String(url).endsWith('/workspace')
-      ? demo
+      ? served
       : String(url).endsWith('/login')
         ? session
         : { ok: true }
@@ -187,5 +201,40 @@ it('blocks a single vacant night in two taps', async () => {
   fireEvent.press(await screen.findByText('Block this night'))
   await waitFor(() =>
     expect(calls).toContainEqual({ action: 'block', unit: id, start: '2026-05-04', end: '2026-05-05' }),
+  )
+})
+it('shows a high priority alert and lets the desk dismiss it', async () => {
+  await open()
+  fireEvent.press(await screen.findByText('Dismiss'))
+  expect(screen.getByText('No free room for a guest')).toBeTruthy()
+  await waitFor(() => expect(calls).toContainEqual({ action: 'alert_ack', id }))
+})
+it('gives housekeeping only its rooms', async () => {
+  served = {
+    ...demo,
+    role: 'housekeeping',
+    units: [{ ...demo.units[0], price: null }],
+    bookings: [],
+    messages: [],
+    rates: [],
+    channels: [],
+    alerts: [],
+  }
+  await open()
+  expect(await screen.findByLabelText('Dirty room 101')).toBeEnabled()
+  for (const hidden of ['Calendar', 'Inbox', 'Channels', 'No channels connected', 'Check-ins · 0'])
+    expect(screen.queryByText(hidden)).toBeNull()
+})
+it('ends the session on the server when signing out', async () => {
+  await open()
+  fireEvent.press(screen.getByText('Sign out'))
+  await waitFor(() =>
+    expect(global.fetch).toHaveBeenCalledWith(
+      origin + '/logout',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ Authorization: 'Bearer saved' }),
+      }),
+    ),
   )
 })

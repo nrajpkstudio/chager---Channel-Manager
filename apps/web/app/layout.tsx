@@ -5,6 +5,8 @@ export const metadata = {
   description: 'Reservations, rates and guest conversations',
   manifest: '/manifest.webmanifest',
 }
+// Each response needs its own script nonce, so the shell cannot be prerendered.
+export const dynamic = 'force-dynamic'
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">

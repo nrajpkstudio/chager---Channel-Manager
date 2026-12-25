@@ -1,0 +1,6 @@
+{
+  "name": "@chager/audit",
+  "private": true,
+  "type": "module",
+  "exports": "./index.ts"
+}

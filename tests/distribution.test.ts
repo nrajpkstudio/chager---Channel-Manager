@@ -49,15 +49,16 @@ it('accepts signed events within 50ms, deduplicates, processes and pushes one co
         },
       ],
     })
+    const stamp = String(Date.now())
     const send = (sig: string) =>
       fetch(address + '/hooks/' + f.org + '/mock', {
         method: 'POST',
         body,
-        headers: { 'content-type': 'application/json', 'x-signature': sig },
+        headers: { 'content-type': 'application/json', 'x-timestamp': stamp, 'x-signature': sig },
       })
     expect((await send('bad')).status).toBe(401)
     for (const accepted of [true, false]) {
-      const sig = sign(hookKey(f.org, 'mock'), body),
+      const sig = sign(hookKey(f.org, 'mock'), stamp + '.' + body),
         before = performance.now()
       const res = await send(sig)
       expect(res.status).toBe(200)

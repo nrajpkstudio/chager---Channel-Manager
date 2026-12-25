@@ -6,6 +6,10 @@
 4. Passed — Next.js 15.5.31 production build exited 0. Chromium desktop and mobile passed with zero console or runtime errors, including drag edits, booking, blocking, palette, inbox and local OAuth through Go live.
 5. Passed — `pnpm verify:all` exited 0 in the default shell. Strict TypeScript and ESLint passed. All 12 tests across four files passed. `pnpm --filter web build` and `pnpm browser` also exited 0 after the final changes.
 
+## Production hardening checkpoint
+
+Access control, channel delivery, inventory rules, billing events and team management were hardened against the 61-item audit. [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) has the status, evidence and gaps for each item. Verified on macOS with PostgreSQL 16.13, Redis 7.4.2 and an application login that owns nothing.
+
 ## Native mobile checkpoint
 
 Chager mobile uses Expo SDK 55, React Native 0.83, Expo Router and NativeWind. The API and app import the same Zod contracts from `packages/shared`. The web app still uses its original cookie login. The worker still delivers queued replies through configured channel connections.

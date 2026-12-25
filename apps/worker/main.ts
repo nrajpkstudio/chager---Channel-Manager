@@ -1,12 +1,21 @@
+import '../../packages/config/worker'
+import { createServer } from 'node:http'
 import { NodeSDK } from '@opentelemetry/sdk-node'
 import Stripe from 'stripe'
-import webpush from 'web-push'
-import { orgs, tenant, pool } from '../../packages/db'
-import { distribution } from './sync'
+import { cache, closeCache, once } from '../../packages/cache'
+import { production } from '../../packages/config'
+import { closePools, enforceRuntimeRole, orgs, pool, tenant } from '../../packages/db'
+import { log, reason } from '../../packages/log'
 import { processInbox, reconcile, sendMessages } from './inbox'
+import { expireHolds, extendSchedules, signals } from './lifecycle'
+import { notify, vapid } from './notify'
+import { distribution } from './sync'
+await enforceRuntimeRole()
 const sdk = process.env.OTEL_EXPORTER_OTLP_ENDPOINT ? new NodeSDK() : undefined
 sdk?.start()
-const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null
+const stripe = process.env.STRIPE_SECRET_KEY
+  ? new Stripe(process.env.STRIPE_SECRET_KEY, { timeout: 10000, maxNetworkRetries: 2 })
+  : null
 async function meter(org: string) {
   if (!stripe) return
   const row = await tenant(org, (t) =>
@@ -14,6 +23,7 @@ async function meter(org: string) {
       "select stripe_customer_id customer,(select count(*) from units where status='active')::text as value from organizations",
     ),
   )
+  // The day is part of the identifier, so restarts and extra workers never bill a day twice.
   if (row.customer)
     await stripe.billing.meterEvents.create({
       event_name: 'active_units',
@@ -21,69 +31,100 @@ async function meter(org: string) {
       identifier: org + '-' + new Date().toISOString().slice(0, 10),
     })
 }
-if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY && process.env.VAPID_SUBJECT)
-  webpush.setVapidDetails(
-    process.env.VAPID_SUBJECT,
-    process.env.VAPID_PUBLIC_KEY,
-    process.env.VAPID_PRIVATE_KEY,
-  )
-async function notify(org: string) {
-  if (!process.env.VAPID_PRIVATE_KEY) return
-  await tenant(org, async (tx) => {
-    const pending = await tx.rows<{ id: string }>(
-      "select id from reservations r where status='confirmed' and created_at>now()-interval '10 minutes' and not exists(select from audit_events a where a.action='notified' and a.detail->>'id'=r.id::text) for update skip locked",
-    )
-    if (!pending.length) return
-    const subscriptions = await tx.rows<{ subscription: webpush.PushSubscription }>(
-      'select subscription from subscriptions',
-    )
-    for (const s of subscriptions)
-      await webpush.sendNotification(s.subscription, 'New reservation received').catch(async (e) => {
-        if (e.statusCode === 410)
-          await tx.rows('delete from subscriptions where endpoint=$1', [s.subscription.endpoint])
-        else throw e
-      })
-    for (const row of pending)
-      await tx.rows("insert into audit_events(actor,action,detail) values('worker','notified',$1)", [
-        row,
-      ])
-  })
+/** Runs long jobs on schedule across restarts and instances. A failed run gives its turn back. */
+async function scheduled(name: string, seconds: number, action: () => Promise<unknown>) {
+  if (!(await once(name, seconds))) return
+  try {
+    await action()
+  } catch (e) {
+    await cache().del('once:' + name)
+    throw e
+  }
 }
-const timers: NodeJS.Timeout[] = []
-function periodic(ms: number, action: () => Promise<unknown>, immediate = true) {
+const timers: NodeJS.Timeout[] = [],
+  running = new Set<Promise<void>>(),
+  beats = new Map<string, number>()
+function periodic(name: string, ms: number, action: () => Promise<unknown>) {
   let busy = false
   async function run() {
     if (busy) return
     busy = true
     try {
       await action()
+      beats.set(name, Date.now())
     } catch (e) {
-      console.error(e instanceof Error ? e.message : 'Worker failed')
+      log('error', 'worker_task_failed', { task: name, ...reason(e) })
     } finally {
       busy = false
     }
   }
-  if (immediate) void run()
-  timers.push(setInterval(run, ms))
+  const start = () => {
+    const task = run().finally(() => running.delete(task))
+    running.add(task)
+  }
+  start()
+  timers.push(setInterval(start, ms))
 }
+let draining = false
+const push = vapid()
 const workers = orgs().map((org) => {
   const worker = distribution(org)
-  periodic(500, worker.poll)
-  periodic(300, async () => {
-    for (let i = 0; i < 20 && (await processInbox(org)); i++) continue
+  beats.set('dispatch:' + org, Date.now())
+  beats.set('inbox:' + org, Date.now())
+  periodic('dispatch:' + org, 500, worker.poll)
+  periodic('inbox:' + org, 300, async () => {
+    for (let i = 0; i < 20 && !draining && (await processInbox(org)); i++) continue
   })
-  periodic(1500, () => sendMessages(org))
-  periodic(3000, () => notify(org))
-  periodic(21600000, () => reconcile(org), false)
-  periodic(86400000, () => meter(org))
+  periodic('messages:' + org, 1500, () => sendMessages(org))
+  if (push) periodic('notify:' + org, 3000, () => notify(org))
+  periodic('holds:' + org, 30000, () => expireHolds(org))
+  periodic('signals:' + org, 60000, async () => log('info', 'signals', { org, ...(await signals(org)) }))
+  periodic('rules:' + org, 600000, () => scheduled('rules:' + org, 86400, () => extendSchedules(org)))
+  periodic('reconcile:' + org, 600000, () => scheduled('reconcile:' + org, 21600, () => reconcile(org)))
+  periodic('meter:' + org, 3600000, () => scheduled('meter:' + org, 43200, () => meter(org)))
   return worker
 })
-console.log('Distribution active for', workers.length, 'tenants')
-async function close() {
-  timers.forEach(clearInterval)
-  await Promise.all(workers.map((w) => w.close()))
-  await sdk?.shutdown()
-  await pool.end()
+/** Ready means the stores answer and the two loops that carry bookings have both finished lately. */
+async function ready() {
+  const works = (check: Promise<unknown>) =>
+    check.then(
+      () => true,
+      () => false,
+    )
+  const [database, redis] = await Promise.all([works(pool.query('select 1')), works(cache().ping())])
+  const stalled = [...beats].filter(
+    ([name, at]) => /^(dispatch|inbox):/.test(name) && Date.now() - at > 120000,
+  ).length
+  return { ok: database && redis && !stalled && !draining, database, redis, stalled }
 }
-process.once('SIGINT', close)
-process.once('SIGTERM', close)
+const health = createServer((req, res) => {
+  const reply = (code: number, body: object) =>
+    res.writeHead(code, { 'Content-Type': 'application/json' }).end(JSON.stringify(body))
+  if (req.url === '/healthz') return reply(200, { ok: true })
+  if (req.url === '/readyz') return void ready().then((r) => reply(r.ok ? 200 : 503, r))
+  reply(404, { error: 'Not found' })
+})
+health.on('error', (e) => {
+  log('error', 'health_server_failed', reason(e))
+  if (production()) process.exit(1)
+})
+health.listen(
+  Number(process.env.WORKER_HEALTH_PORT ?? 4001),
+  process.env.WORKER_HEALTH_HOST ?? '127.0.0.1',
+)
+log('info', 'worker_ready', { tenants: workers.length })
+async function close(signal: string) {
+  if (draining) return
+  draining = true
+  log('info', 'worker_draining', { signal })
+  setTimeout(() => process.exit(1), 25000).unref()
+  timers.forEach(clearInterval)
+  // The active push and every task already started finish before their connections go away.
+  await Promise.all([...running, ...workers.map((w) => w.close())])
+  await sdk?.shutdown().catch((e) => log('warn', 'telemetry_shutdown_failed', reason(e)))
+  health.close()
+  await Promise.all([closePools(), closeCache()])
+  log('info', 'worker_stopped')
+}
+process.on('SIGINT', close)
+process.on('SIGTERM', close)

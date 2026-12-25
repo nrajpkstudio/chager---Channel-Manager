@@ -1,8 +1,24 @@
+import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import { adapters, RemoteError, type Adapter, type Reservation } from '../../packages/adapters'
+import { backoff, record } from '../../packages/adapters/http'
+import {
+  assign,
+  availability,
+  enqueue,
+  enqueueYear,
+  localToday,
+  overbook,
+  shift,
+  tombstone,
+  type Booking,
+} from '../../packages/ari-engine'
+import { settle } from '../../packages/ari-engine/outbox'
+import { alert, audit, resolveAlert } from '../../packages/audit'
 import { tenant, type Tx } from '../../packages/db'
-import { adapters, RemoteError, type Reservation } from '../../packages/adapters'
-import { assign, enqueue } from '../../packages/ari-engine'
 import { decrypt, type Envelope } from '../../packages/security'
+import { logCalls } from './calls'
+type Providers = Record<string, Adapter | undefined>
 type Link = {
   id: string
   channel_code: string
@@ -15,41 +31,85 @@ type Event = {
   id: string
   provider_code: string
   event_type: string
-  payload: { payload: unknown }
+  payload: { payload: unknown; property_id?: string }
 }
-async function links(tx: Tx) {
-  return tx.rows<Link>(
-    `select distinct c.id,c.channel_code,c.encrypted_credentials,c.provider_code,m.external_property_id from channel_connections c join channel_mappings m on c.id=m.channel_connection_id where c.status='active'`,
+/** A problem a person has to fix. Its message is written here, so it is safe to show and store. */
+class Rejected extends Error {}
+/** A problem that can disappear by itself, such as a message overtaking its booking. */
+class Early extends Error {}
+const links = (tx: Tx) =>
+  tx.rows<Link>(
+    `select distinct c.id,c.channel_code,c.encrypted_credentials,c.provider_code,m.external_property_id from channel_connections c join channel_mappings m on c.id=m.channel_connection_id where c.status='active' order by c.channel_code,m.external_property_id`,
   )
+const busy = ['55P03', '40P01', '40001', '57014', '57P01', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT']
+const passing = (error: unknown) =>
+  error instanceof Early ||
+  (error instanceof RemoteError && error.retryable) ||
+  error instanceof DOMException ||
+  (error instanceof TypeError && error.cause !== undefined) ||
+  busy.includes(String((error as { code?: unknown } | null)?.code))
+type Stored = {
+  id: string
+  type: string
+  plan: string | null
+  unit: string | null
+  start: string
+  end: string
+  status: string
+  revision: string | null
+  updated: Date | null
+  room: string | null
 }
-class Conflict extends Error {
-  constructor(
-    readonly type: string,
-    readonly stay: Reservation,
-  ) {
-    super('Capacity conflict')
+/** Whether an incoming change may replace what is stored. Unknown order never undoes a cancellation. */
+function supersedes(old: Stored, r: Reservation) {
+  const revives = old.status === 'cancelled' && r.status !== 'cancelled'
+  if (old.revision !== null && r.revision !== undefined) return r.revision > Number(old.revision)
+  if (old.updated && r.updatedAt) {
+    const later = Date.parse(r.updatedAt) - old.updated.getTime()
+    return revives ? later > 0 : later >= 0
   }
+  return old.revision === null && !old.updated && !revives
 }
+const holding = ['confirmed', 'hold', 'overbooked']
+async function release(tx: Tx, old: Stored, r: Reservation) {
+  await tx.rows(
+    `update reservations set status='cancelled',ota_revision=coalesce($2,ota_revision),ota_updated_at=coalesce($3,ota_updated_at),updated_at=now() where id=$1`,
+    [old.id, r.revision, r.updatedAt],
+  )
+  if (!holding.includes(old.status)) return
+  await enqueue(tx, old.type, old.start, old.end, 'release')
+  if (old.status === 'overbooked') await resolveAlert(tx, 'overbooked', old.id, 'worker')
+}
+const find = async (tx: Tx, channel: string, external: string) =>
+  (
+    await tx.rows<Stored>(
+      `select id,unit_type_id type,rate_plan_id plan,assigned_unit_id unit,lower(stay_range) start,upper(stay_range) "end",status,
+        ota_revision revision,ota_updated_at updated,raw_ota_payload->>'externalRoomId' room
+       from reservations where channel_code=$1 and external_reservation_id=$2 for update`,
+      [channel, external],
+    )
+  )[0]
+/** Stores one room of a provider booking. Returns false when something newer is already stored. */
 async function ingest(tx: Tx, r: Reservation, provider: string) {
-  const [mapping] = await tx.rows<{ unit_type_id: string; rate_plan_id: string }>(
-    `select m.unit_type_id,m.rate_plan_id from channel_mappings m join channel_connections c on c.id=m.channel_connection_id where c.provider_code=$1 and c.channel_code=$2 and m.external_property_id=$3 and m.external_room_id=$4 and ($5::text is null or m.external_rate_id=$5) limit 1`,
+  const old = await find(tx, r.channelCode, r.externalReservationId)
+  if (old && !supersedes(old, r)) return false
+  // A cancellation must work even if the listing has since been unmapped.
+  if (old && r.status === 'cancelled') {
+    await release(tx, old, r)
+    return true
+  }
+  const [mapping] = await tx.rows<{ type: string; plan: string }>(
+    `select m.unit_type_id type,m.rate_plan_id plan from channel_mappings m join channel_connections c on c.id=m.channel_connection_id where c.provider_code=$1 and c.channel_code=$2 and m.external_property_id=$3 and m.external_room_id=$4 and ($5::text is null or m.external_rate_id=$5) order by m.sync_enabled desc,m.created_at limit 1`,
     [provider, r.channelCode, r.externalPropertyId, r.externalRoomId, r.externalRateId],
   )
-  if (!mapping) throw Error('No matching room')
-  const [old] = await tx.rows<{ id: string; start: string; end: string; unit_type_id: string }>(
-    `select id,lower(stay_range) start,upper(stay_range) "end",unit_type_id from reservations where channel_code=$1 and external_reservation_id=$2 for update`,
-    [r.channelCode, r.externalReservationId],
-  )
-  if (old) {
-    await tx.rows("update reservations set status='cancelled',updated_at=now() where id=$1", [old.id])
-    await enqueue(tx, old.unit_type_id, old.start, old.end, 'release')
-  }
-  if (r.status === 'cancelled') return
-
-  const result = await assign(tx, {
+  if (!mapping) throw new Rejected('No matching room')
+  // Staff may have moved this guest to another room type. A change to the dates alone does not undo that.
+  const moved = old?.plan && old.room === r.externalRoomId && old.type !== mapping.type
+  const place = moved ? { type: old.type, plan: old.plan ?? mapping.plan } : mapping
+  const booking: Booking = {
+    ...place,
     existing: old?.id,
-    type: mapping.unit_type_id,
-    plan: mapping.rate_plan_id,
+    prefer: old?.unit ?? undefined,
     start: r.checkIn,
     end: r.checkOut,
     guest: [r.guest.firstName, r.guest.lastName].join(' ').trim(),
@@ -61,127 +121,385 @@ async function ingest(tx: Tx, r: Reservation, provider: string) {
     currency: r.currency,
     status: 'confirmed',
     raw: r,
+    revision: r.revision,
+    updatedAt: r.updatedAt,
     ...r.occupancy,
-  })
-  if (!result) throw new Conflict(mapping.unit_type_id, r)
-}
-export async function processInbox(org: string) {
-  return tenant(org, async (tx) => {
-    const [event] = await tx.rows<Event>(
-      "select * from webhook_inbox where status='received' and retry_at<=now() order by created_at limit 1 for update skip locked",
-    )
-    if (!event) return false
-    await tx.rows('savepoint process_event')
-    try {
-      const data = event.payload.payload
-      if (event.event_type === 'message') {
-        const m = z
-          .object({
-            thread: z.string(),
-            id: z.string(),
-            external: z.string(),
-            channel: z.string(),
-            body: z.string(),
-            attachment: z.url({ protocol: /^https$/ }).optional(),
-          })
-          .parse(data)
-        const booking = await tx.one<{ id: string }>(
-          'select id from reservations where channel_code=$1 and external_reservation_id=$2',
-          [m.channel, m.external],
-        )
-        await tx.rows(
-          "insert into messages(reservation_id,thread_id,message_id,body,sender,status,attachment) values($1,$2,$3,$4,'guest','unread',$5) on conflict do nothing",
-          [booking.id, m.thread, m.id, m.body, m.attachment],
-        )
-      } else {
-        const link = (await links(tx)).find(
-          (l) =>
-            l.provider_code === event.provider_code &&
-            l.external_property_id === (data as { property_id: string }).property_id,
-        )
-        const credentials = link
-          ? await decrypt(link.encrypted_credentials, org + ':' + link.channel_code)
-          : {}
-        const bookings = await adapters[event.provider_code].parseWebhook(
-          credentials,
-          event.provider_code === 'mock' ? data : event.payload,
-        )
-        for (const r of bookings) await ingest(tx, r, event.provider_code)
-      }
-      await tx.rows("update webhook_inbox set status='processed',processed_at=now() where id=$1", [
-        event.id,
-      ])
-    } catch (err) {
-      await tx.rows('rollback to savepoint process_event')
-      if (err instanceof Conflict)
-        await enqueue(tx, err.type, err.stay.checkIn, err.stay.checkOut, 'capacity_conflict')
-      if (
-        event.attempts < 4 &&
-        ((err instanceof RemoteError && (err.status === 429 || err.status >= 500)) ||
-          err instanceof TypeError ||
-          err instanceof DOMException)
-      ) {
-        await tx.rows(
-          "update webhook_inbox set attempts=attempts+1,retry_at=now()+$2::int * interval '1 second' where id=$1",
-          [event.id, [2, 8, 32, 120][event.attempts]],
-        )
-        return true
-      }
-      const reason = err instanceof Conflict ? err.message : 'Review mapping or event'
-      await tx.rows("update webhook_inbox set status='failed',error_message=$2 where id=$1", [
-        event.id,
-        reason,
-      ])
-      await tx.rows(
-        "insert into audit_events(actor,action,detail) values('worker','ingress_failed',$1)",
-        [{ id: event.id, reason }],
-      )
-    }
-    return true
-  })
-}
-export async function reconcile(org: string) {
-  const connections = await tenant(org, links)
-  for (const c of connections) {
-    const credentials = await decrypt(c.encrypted_credentials, org + ':' + c.channel_code)
-    const bookings = await adapters[c.provider_code].pullReservations(
-      credentials,
-      c.external_property_id,
-      new Date(Date.now() - 365 * 86400000).toISOString(),
-    )
-    for (const b of bookings)
-      await tenant(org, async (tx) => {
-        const [record] = await tx.rows(
-          "select id from reservations where channel_code=$1 and external_reservation_id=$2 and raw_ota_payload=$3 and status<>'cancelled'",
-          [b.channelCode, b.externalReservationId, b],
-        )
-        if (!record) await ingest(tx, b, c.provider_code)
-      })
   }
-  await tenant(org, (tx) =>
-    tx.rows(
-      "insert into ari_outbox(unit_type_id,start_date,end_date,reason) select id,current_date,current_date+364,'reconciliation' from unit_types",
-    ),
+  if (r.status === 'cancelled') {
+    await tombstone(tx, booking)
+    return true
+  }
+  if (old?.status === 'no_show' && old.start === r.checkIn && old.end === r.checkOut) {
+    await tx.rows('update reservations set ota_revision=$2,ota_updated_at=$3 where id=$1', [
+      old.id,
+      r.revision,
+      r.updatedAt,
+    ])
+    return true
+  }
+  if (old) await release(tx, old, r)
+  if (!(await assign(tx, booking))) await overbook(tx, booking)
+  return true
+}
+/** Stores every room of one provider booking together, and frees any room it no longer includes. */
+async function ingestAll(tx: Tx, rooms: Reservation[], provider: string) {
+  const keys = [...new Set(rooms.map((r) => r.channelCode + ':' + (r.group ?? r.externalReservationId)))]
+  // Two workers can hold different events for one booking. They take turns, in a fixed order.
+  for (const key of keys.sort())
+    await tx.rows('select pg_advisory_xact_lock(hashtextextended($1,0))', [tx.org + ':' + key])
+  let applied = 0
+  const current = new Map<string, Reservation>()
+  for (const r of rooms) {
+    if (!(await ingest(tx, r, provider))) continue
+    applied++
+    if (r.group) current.set(r.channelCode + ':' + r.group, r)
+  }
+  for (const r of current.values()) {
+    const dropped = await tx.rows<{ external: string }>(
+      `select external_reservation_id external from reservations where channel_code=$1 and raw_ota_payload->>'group'=$2
+       and status in ('confirmed','overbooked') and external_reservation_id<>all($3::text[])`,
+      [r.channelCode, r.group, rooms.map((v) => v.externalReservationId)],
+    )
+    for (const { external } of dropped) {
+      const old = await find(tx, r.channelCode, external)
+      if (old) await release(tx, old, r)
+    }
+  }
+  return applied
+}
+const guestMessage = z.object({
+  thread: z.string(),
+  id: z.string(),
+  external: z.string(),
+  channel: z.string(),
+  body: z.string(),
+  attachment: z.url({ protocol: /^https$/ }).optional(),
+})
+async function receiveMessage(tx: Tx, raw: unknown) {
+  const m = guestMessage.parse(raw)
+  const [booking] = await tx.rows<{ id: string }>(
+    'select id from reservations where channel_code=$1 and external_reservation_id=$2',
+    [m.channel, m.external],
+  )
+  if (!booking) throw new Early('No booking for this message yet')
+  await tx.rows(
+    "insert into messages(reservation_id,thread_id,message_id,body,sender,status,attachment) values($1,$2,$3,$4,'guest','unread',$5) on conflict do nothing",
+    [booking.id, m.thread, m.id, m.body, m.attachment],
   )
 }
-export async function sendMessages(org: string) {
-  await tenant(org, async (tx) => {
-    const [m] = await tx.rows<
-      Link & { message: string; thread_id: string; body: string; attachment: string }
-    >(
-      `select c.*,m.id message,m.thread_id,m.body,m.attachment from messages m join reservations r on r.id=m.reservation_id join channel_connections c on c.channel_code=r.channel_code where m.status='queued' and scheduled_at<=now() order by scheduled_at limit 1 for update of m skip locked`,
+/** Asks the provider for the full booking an event refers to, using that property's own connection. */
+async function fetchBookings(org: string, event: Event, provider: Adapter) {
+  if (event.provider_code === 'mock') return provider.parseWebhook({}, event.payload.payload)
+  const nested = z.object({ property_id: z.string() }).safeParse(event.payload.payload).data
+  const property = event.payload.property_id ?? nested?.property_id
+  const link = (await tenant(org, links)).find(
+    (l) => l.provider_code === event.provider_code && l.external_property_id === property,
+  )
+  if (!link) throw new Rejected('No connection for this property')
+  const { calls, value, error } = await record(async () => {
+    const credentials = await decrypt(link.encrypted_credentials, org + ':' + link.channel_code)
+    return provider.parseWebhook(credentials, event.payload)
+  })
+  await tenant(org, (tx) => logCalls(tx, 'inbound_booking', link.id, calls, { attempt: event.attempts }))
+  if (value === undefined) throw error
+  if (value.some((r) => r.externalPropertyId !== property))
+    throw new Rejected('The booking belongs to another property')
+  return value
+}
+/** Claims, fetches, then stores one event. No transaction is open while the provider is being asked. */
+export async function processInbox(org: string, providers: Providers = adapters) {
+  const event = await tenant(org, async (tx) => {
+    const [next] = await tx.rows<Event>(
+      `update webhook_inbox set status='processing',claimed_at=now() where id=(select id from webhook_inbox
+       where (status='received' and retry_at<=now()) or (status='processing' and claimed_at<now()-interval '5 minutes')
+       order by created_at limit 1 for update skip locked) returning id,attempts,provider_code,event_type,payload`,
     )
-    if (!m) return
-    const creds = await decrypt(m.encrypted_credentials, org + ':' + m.channel_code)
-    try {
-      await adapters[m.provider_code].send(creds, m.thread_id, m.body, m.attachment)
-    } catch {
+    return next
+  })
+  if (!event) return false
+  try {
+    const provider = providers[event.provider_code]
+    if (!provider) throw new Rejected('Unknown provider')
+    const bookings = event.event_type === 'message' ? null : await fetchBookings(org, event, provider)
+    await tenant(org, async (tx) => {
+      let note: string | null = null
+      if (bookings) {
+        const applied = await ingestAll(tx, bookings, event.provider_code)
+        if (bookings.length && !applied) note = 'stale_revision'
+      } else await receiveMessage(tx, event.payload.payload)
       await tx.rows(
-        "update messages set attempts=attempts+1,status=case when attempts>=4 then 'failed' else 'queued' end,scheduled_at=now()+least(120,2*power(4,attempts))*interval '1 second' where id=$1",
-        [m.message],
+        "update webhook_inbox set status='processed',processed_at=now(),error_message=$2 where id=$1",
+        [event.id, note],
       )
+      await settle(tx, 'worker')
+    })
+  } catch (error) {
+    await tenant(org, async (tx) => {
+      if (passing(error) && event.attempts < 4) {
+        await tx.rows(
+          "update webhook_inbox set status='received',attempts=attempts+1,retry_at=now()+$2::int*interval '1 millisecond' where id=$1",
+          [event.id, backoff(event.attempts + 1, error)],
+        )
+        return
+      }
+      const reason =
+        error instanceof Rejected || error instanceof Early || error instanceof RemoteError
+          ? error.message
+          : 'Review mapping or event'
+      await tx.rows(
+        "update webhook_inbox set status='failed',attempts=attempts+1,error_message=$2 where id=$1",
+        [event.id, reason],
+      )
+      await audit(tx, {
+        actor: 'worker',
+        action: 'ingress_failed',
+        target: event.id,
+        detail: { reason },
+      })
+      await alert(
+        tx,
+        'high',
+        'webhook_failed',
+        event.provider_code,
+        `A booking or message from ${event.provider_code} could not be saved: ${reason}. Fix the cause, then retry it.`,
+      )
+    })
+  }
+  return true
+}
+const window = 365
+const shown = (r: { status: string; start: string; end: string }) => ({
+  status: r.status === 'cancelled' ? 'cancelled' : 'confirmed',
+  start: r.start,
+  end: r.end,
+})
+type Drift = { kind: string; subject: string; day?: string; local?: object; remote?: object }
+/** Reservations as the channel lists them, against ours. Anything missing or different here is stored. */
+async function compareStays(org: string, c: Link, remote: Reservation[], from: Date, until: Date) {
+  const drift: Drift[] = []
+  let unresolved = 0
+  const bookings = new Map<string, Reservation[]>()
+  for (const r of remote) {
+    const key = r.group ?? r.externalReservationId
+    bookings.set(key, [...(bookings.get(key) ?? []), r])
+  }
+  for (const rooms of bookings.values()) {
+    const found: Drift[] = []
+    const compare = async (tx: Tx) => {
+      const different: Drift[] = []
+      for (const r of rooms) {
+        const old = await find(tx, r.channelCode, r.externalReservationId)
+        const theirs = shown({ status: r.status, start: r.checkIn, end: r.checkOut })
+        const ours = old && shown(old)
+        if (!ours && theirs.status !== 'cancelled')
+          different.push({
+            kind: 'reservation_missing_local',
+            subject: r.externalReservationId,
+            remote: theirs,
+          })
+        // Two cancelled copies agree, whatever dates they last had.
+        else if (
+          ours &&
+          !(ours.status === 'cancelled' && theirs.status === 'cancelled') &&
+          (ours.status !== theirs.status || ours.start !== theirs.start || ours.end !== theirs.end)
+        )
+          different.push({
+            kind: 'reservation_mismatch',
+            subject: r.externalReservationId,
+            local: ours,
+            remote: theirs,
+          })
+      }
+      return different
+    }
+    const repaired = await tenant(org, async (tx) => {
+      found.push(...(await compare(tx)))
+      if (!found.length) return true
+      await ingestAll(tx, rooms, c.provider_code)
+      return !(await compare(tx)).length
+    }).catch((e: unknown) => {
+      if (e instanceof Rejected) return false
+      throw e
+    })
+    drift.push(...found)
+    if (!repaired) unresolved++
+  }
+  // An empty simulator has no opinion. A real channel that lists nothing does.
+  if (c.provider_code === 'mock' && !remote.length) return { drift, unresolved }
+  const missing = await tenant(org, (tx) =>
+    tx.rows<{ external: string; status: string; start: string; end: string }>(
+      `select r.external_reservation_id external,r.status,lower(r.stay_range) start,upper(r.stay_range) "end"
+       from reservations r where r.channel_code=$1 and r.status in ('confirmed','overbooked') and upper(r.stay_range)>current_date
+       and r.external_reservation_id is not null and r.raw_ota_payload->>'externalPropertyId'=$2 and r.external_reservation_id<>all($3::text[])
+       and r.created_at>$4 and r.created_at<$5 and coalesce(r.ota_updated_at,r.created_at)>$4`,
+      [c.channel_code, c.external_property_id, remote.map((r) => r.externalReservationId), from, until],
+    ),
+  )
+  for (const m of missing)
+    drift.push({ kind: 'reservation_missing_remote', subject: m.external, local: shown(m) })
+  return { drift, unresolved: unresolved + missing.length }
+}
+/** Nightly counts as the channel sells them, against ours, leaving out nights with an update still on its way. */
+async function compareInventory(
+  org: string,
+  c: Link,
+  remote: { room: string; day: string; available: number }[],
+) {
+  const rooms = await tenant(org, (tx) =>
+    tx.rows<{ room: string; type: string }>(
+      `select distinct external_room_id room,unit_type_id type from channel_mappings where channel_connection_id=$1 and external_property_id=$2 and sync_enabled`,
+      [c.id, c.external_property_id],
+    ),
+  )
+  const drift: Drift[] = []
+  for (const { room, type } of rooms)
+    await tenant(org, async (tx) => {
+      const today = await localToday(tx, type)
+      const nights = await availability(tx, type, today, shift(today, window))
+      const pending = await tx.rows<{ start: string; end: string }>(
+        `select start_date start,end_date "end" from ari_outbox where unit_type_id=$1 and status in ('pending','queued','processing')`,
+        [type],
+      )
+      const ours = new Map(nights.map((n) => [n.day, n.available]))
+      for (const theirs of remote.filter((r) => r.room === room)) {
+        const local = ours.get(theirs.day)
+        if (local === undefined || local === theirs.available) continue
+        if (pending.some((p) => p.start <= theirs.day && theirs.day <= p.end)) continue
+        drift.push({
+          kind: 'availability',
+          subject: room,
+          day: theirs.day,
+          local: { available: local },
+          remote: { available: theirs.available },
+        })
+      }
+    })
+  return drift
+}
+/** Compares each channel with local records, stores every difference, repairs what is safe and republishes. */
+export async function reconcile(org: string, providers: Providers = adapters) {
+  const run = randomUUID()
+  const connections = await tenant(org, links)
+  const unsettled = new Map<string, number>()
+  for (const c of connections) {
+    const until = await tenant(org, (tx) => tx.one<{ now: Date }>('select now()'))
+    const from = new Date(until.now.getTime() - window * 86400000)
+    const pulled = await record(async () => {
+      const provider = providers[c.provider_code]
+      if (!provider) throw new Rejected('Unknown provider')
+      const credentials = await decrypt(c.encrypted_credentials, org + ':' + c.channel_code)
+      const today = until.now.toISOString().slice(0, 10)
+      return {
+        bookings: await provider.pullReservations(
+          credentials,
+          c.external_property_id,
+          from.toISOString(),
+        ),
+        inventory: await provider.pullAvailability(
+          credentials,
+          c.external_property_id,
+          shift(today, -1),
+          shift(today, window),
+        ),
+      }
+    })
+    await tenant(org, (tx) => logCalls(tx, 'reconcile', c.id, pulled.calls))
+    let drift: Drift[] = [],
+      open = 0
+    if (pulled.value) {
+      const mine = pulled.value.bookings.filter((b) => b.channelCode === c.channel_code)
+      const stays = await compareStays(org, c, mine, from, until.now)
+      // Compared after repairs, so a booking that was just added is not also reported as an inventory error.
+      drift = [...stays.drift, ...(await compareInventory(org, c, pulled.value.inventory ?? []))]
+      open = stays.unresolved
+    } else {
+      const status = pulled.error instanceof RemoteError ? pulled.error.status : null
+      drift = [{ kind: 'pull_failed', subject: c.external_property_id, remote: { status } }]
+      open = 1
+    }
+    unsettled.set(c.id, (unsettled.get(c.id) ?? 0) + open)
+    if (drift.length)
+      await tenant(org, (tx) =>
+        tx.rows(
+          `insert into drift_reports(run_id,channel_connection_id,kind,subject,day,local,remote)
+           select $1,$2,d.kind,d.subject,d.day,d.local,d.remote from jsonb_to_recordset($3::jsonb) as d(kind text,subject text,day date,local jsonb,remote jsonb)`,
+          [run, c.id, JSON.stringify(drift)],
+        ),
+      )
+  }
+  await tenant(org, async (tx) => {
+    for (const [id, count] of unsettled)
+      if (count)
+        await alert(
+          tx,
+          'normal',
+          'reservation_drift',
+          id,
+          'A channel and this calendar disagree about a stay. Check it with the channel before changing anything.',
+        )
+      else await resolveAlert(tx, 'reservation_drift', id, 'worker')
+    await enqueueYear(tx, 'reconciliation')
+  })
+  return run
+}
+const unsent = (error: unknown) => {
+  const code = (error as { cause?: { code?: string } } | null)?.cause?.code
+  return ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].includes(code ?? '')
+}
+/** Sends one due message. If its outcome is unknown it is reported, because sending twice is worse than asking. */
+export async function sendMessages(org: string, providers: Providers = adapters) {
+  type Outgoing = Link & {
+    message: string
+    booking: string
+    thread_id: string
+    body: string
+    attachment: string | null
+    attempts: number
+  }
+  const fail = async (tx: Tx, message: string, booking: string) => {
+    await tx.rows("update messages set status='failed' where id=$1", [message])
+    await alert(
+      tx,
+      'high',
+      'message_failed',
+      booking,
+      'A message to a guest may not have arrived. Check the conversation before sending it again.',
+    )
+  }
+  const m = await tenant(org, async (tx) => {
+    const lost = await tx.rows<{ id: string; booking: string }>(
+      "select id,reservation_id booking from messages where status='sending' and claimed_at<now()-interval '5 minutes' for update skip locked",
+    )
+    for (const l of lost) await fail(tx, l.id, l.booking)
+    const [next] = await tx.rows<Outgoing>(
+      `select c.*,m.id message,m.reservation_id booking,m.thread_id,m.body,m.attachment,m.attempts from messages m join reservations r on r.id=m.reservation_id join channel_connections c on c.channel_code=r.channel_code
+       where m.status='queued' and c.status='active' and m.scheduled_at<=now() order by m.scheduled_at limit 1 for update of m skip locked`,
+    )
+    if (next)
+      await tx.rows("update messages set status='sending',claimed_at=now() where id=$1", [next.message])
+    return next
+  })
+  if (!m) return false
+  const { calls, error } = await record(async () => {
+    const provider = providers[m.provider_code]
+    if (!provider) throw new Rejected('Unknown provider')
+    const credentials = await decrypt(m.encrypted_credentials, org + ':' + m.channel_code)
+    await provider.send(credentials, m.thread_id, m.body, m.attachment ?? undefined)
+  })
+  await tenant(org, async (tx) => {
+    await logCalls(tx, 'outbound_message', m.id, calls, { attempt: m.attempts })
+    if (error === undefined) {
+      await tx.rows("update messages set status='sent',attempts=attempts+1 where id=$1", [m.message])
       return
     }
-    await tx.rows("update messages set status='sent' where id=$1", [m.message])
+    // Before any request went out, or when the provider refused it, trying again cannot duplicate it.
+    const safe = !calls.length || unsent(error) || (error instanceof RemoteError && error.retryable)
+    if (safe && !(error instanceof Rejected) && m.attempts < 4)
+      await tx.rows(
+        "update messages set attempts=attempts+1,status='queued',scheduled_at=now()+$2::int*interval '1 millisecond' where id=$1",
+        [m.message, backoff(m.attempts + 1, error)],
+      )
+    else await fail(tx, m.message, m.booking)
   })
+  return true
 }

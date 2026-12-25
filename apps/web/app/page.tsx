@@ -25,7 +25,6 @@ import {
   api,
   amount,
   Badge,
-  today,
   plus,
   fmt,
   diff,
@@ -152,8 +151,9 @@ export default function Page() {
     }
     try {
       await api('change', fields)
-      if (dismiss) close()
+      // Close onto fresh data, so a quick second click cannot act on what was just changed.
       await load()
+      if (dismiss) close()
       if (fields.action !== 'read') notice(fields.action === 'sync' ? 'Sync queued' : 'Saved')
       return true
     } catch (e) {
@@ -195,12 +195,13 @@ export default function Page() {
       </main>
     )
   const d = data
-  const unit = (id: string) => d.units.find((u) => u.id === id)
+  const unit = (id: string | null) => d.units.find((u) => u.id === id)
   const u = unit(range.unit)
   const rate = d.rates.find((r) => r.plan === u?.plan && r.day === range.start)
   const channelData = d.channels.find((c) => c.id === channel)
   const unread = new Set(d.messages.filter((m) => m.status === 'unread').map((m) => m.booking)).size
-  const now = today()
+  const now = d.org.today
+  const desk = ['owner', 'admin', 'front_desk'].includes(d.role)
   const newStay = () => {
     if (!d.units.length) {
       open('property')
@@ -239,7 +240,7 @@ export default function Page() {
     const fields = Object.fromEntries(new FormData(e.currentTarget))
     const action = mode === 'channel' ? 'markup' : mode === 'settings' ? 'tax' : mode
     const values: Record<string, unknown> = { ...fields, action }
-    for (const k of ['price', 'min', 'tax', 'fee', 'percent'])
+    for (const k of ['price', 'min', 'tax', 'fee', 'percent', 'adults', 'children'])
       if (k in values) values[k] = Number(values[k])
     if (mode === 'rate') for (const k of ['cta', 'ctd', 'stop']) values[k] = !!fields[k]
     if (mode === 'channel') values.id = channel
@@ -259,6 +260,53 @@ export default function Page() {
       fail((e as Error).message)
     }
   }
+  async function signOut() {
+    const registration = await navigator.serviceWorker?.getRegistration()
+    const subscription = await registration?.pushManager.getSubscription()
+    try {
+      await api('logout', { endpoint: subscription?.endpoint })
+      await subscription?.unsubscribe()
+      location.reload()
+    } catch (e) {
+      fail((e as Error).message)
+    }
+  }
+  if (d.role === 'housekeeping')
+    return (
+      <main>
+        <div className="heading">
+          <h1>Rooms today</h1>
+          {!d.local && (
+            <button onClick={signOut}>
+              <LogOut />
+              Sign out
+            </button>
+          )}
+        </div>
+        <div className="panel rooms">
+          {d.units.map((u) => (
+            <label className="list" key={u.id}>
+              <span>
+                {u.number} · {u.room}
+                <small>{u.property}</small>
+              </span>
+              <select
+                aria-label={'Status of room ' + u.number}
+                value={u.clean}
+                disabled={busy}
+                onChange={(e) => save({ action: 'clean', id: u.id, value: e.target.value }, false)}
+              >
+                {['clean', 'dirty', 'inspecting'].map((n) => (
+                  <option key={n}>{n}</option>
+                ))}
+              </select>
+            </label>
+          ))}
+          {!d.units.length && <p>No rooms need attention.</p>}
+        </div>
+        {error && <p role="alert">{error}</p>}
+      </main>
+    )
   return (
     <>
       <header className="top">
@@ -322,6 +370,22 @@ export default function Page() {
             </button>
           )}
         </div>
+        {d.alerts.length > 0 && (
+          <section className="panel notices" aria-label="Alerts">
+            {d.alerts.map((a) => (
+              <div className="list" key={a.id}>
+                <span role={a.severity === 'high' ? 'alert' : undefined}>{a.message}</span>
+                <button
+                  className="outline"
+                  disabled={busy}
+                  onClick={() => save({ action: 'alert_ack', id: a.id }, false)}
+                >
+                  Dismiss
+                </button>
+              </div>
+            ))}
+          </section>
+        )}
         {view === 0 && <Calendar data={d} show={show} select={select} jump={jump} />}
         {view === 1 && <Inbox data={d} save={save} show={show} />}
         {view === 2 && (
@@ -338,7 +402,10 @@ export default function Page() {
                 <button className="list" key={b.id} onClick={() => show(b)}>
                   <b>{b.guest}</b>
                   <span>
-                    {unit(b.unit)?.property} · {unit(b.unit)?.number}
+                    {b.status === 'overbooked'
+                      ? 'Overbooked · No room'
+                      : unit(b.unit)?.property + ' · ' + unit(b.unit)?.number}
+                    {b.status === 'hold' && ' · Hold'}
                   </span>
                   <span>
                     {fmt(b.start)} – {fmt(b.end)}
@@ -532,7 +599,7 @@ export default function Page() {
                             step=".01"
                             min="0"
                             name="price"
-                            defaultValue={rate?.price ?? u?.price}
+                            defaultValue={rate?.price ?? u?.price ?? undefined}
                           />
                         </label>
                         <label>
@@ -565,6 +632,30 @@ export default function Page() {
                         Email
                         <input name="email" type="email" />
                       </label>
+                      <div className="fields">
+                        <label>
+                          Adults
+                          <input
+                            name="adults"
+                            type="number"
+                            min="1"
+                            max="50"
+                            defaultValue={1}
+                            required
+                          />
+                        </label>
+                        <label>
+                          Children
+                          <input
+                            name="children"
+                            type="number"
+                            min="0"
+                            max="50"
+                            defaultValue={0}
+                            required
+                          />
+                        </label>
+                      </div>
                     </>
                   )}
                   <button disabled={busy} className="primary">
@@ -582,7 +673,13 @@ export default function Page() {
                 <Badge name={stay.status === 'blocked' ? 'Blocked' : stay.channel} />
                 <h2>{stay.guest}</h2>
                 <p>
-                  {unit(stay.unit)?.property} · {unit(stay.unit)?.number} {unit(stay.unit)?.room}
+                  {stay.unit
+                    ? unit(stay.unit)?.property +
+                      ' · ' +
+                      unit(stay.unit)?.number +
+                      ' ' +
+                      unit(stay.unit)?.room
+                    : 'Overbooked. Choose a free room below, or rehouse this guest.'}
                 </p>
                 <div className="list">
                   {fmt(stay.start)} – {fmt(stay.end)}
@@ -591,19 +688,66 @@ export default function Page() {
                 <div className="list">
                   Total<b>{amount(stay.amount, stay.currency)}</b>
                 </div>
-                <label>
-                  Housekeeping
-                  <select
-                    value={unit(stay.unit)?.clean}
-                    onChange={(e) =>
-                      save({ action: 'clean', id: stay.unit, value: e.target.value }, false)
-                    }
+                {stay.paid > 0 && (
+                  <div className="list">
+                    Paid<b>{amount(stay.paid, stay.currency)}</b>
+                  </div>
+                )}
+                {stay.unit && ['owner', 'admin'].includes(d.role) && (
+                  <label>
+                    Housekeeping
+                    <select
+                      value={unit(stay.unit)?.clean}
+                      onChange={(e) =>
+                        save({ action: 'clean', id: stay.unit, value: e.target.value }, false)
+                      }
+                    >
+                      {['clean', 'dirty', 'inspecting'].map((n) => (
+                        <option key={n}>{n}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {desk && stay.status !== 'blocked' && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      const room = new FormData(e.currentTarget).get('room')
+                      void save({ action: 'move', id: stay.id, unit: room })
+                    }}
                   >
-                    {['clean', 'dirty', 'inspecting'].map((n) => (
-                      <option key={n}>{n}</option>
-                    ))}
-                  </select>
-                </label>
+                    <label>
+                      Room
+                      <select name="room" required defaultValue={stay.unit ?? ''}>
+                        <option value="">Choose a room</option>
+                        {d.units.map((u) => (
+                          <option value={u.id} key={u.id}>
+                            {u.property} · {u.number} {u.room}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <button className="outline" disabled={busy}>
+                      {stay.unit ? 'Move guest' : 'Assign room'}
+                    </button>
+                  </form>
+                )}
+                {desk && stay.status === 'hold' && (
+                  <button className="primary" onClick={() => save({ action: 'confirm', id: stay.id })}>
+                    Confirm hold
+                  </button>
+                )}
+                {desk && stay.status === 'confirmed' && stay.start <= now && (
+                  <button
+                    className="outline"
+                    onClick={() => {
+                      if (window.confirm('Mark as a no-show and release the remaining nights?'))
+                        void save({ action: 'no_show', id: stay.id })
+                    }}
+                  >
+                    Mark no-show
+                  </button>
+                )}
                 {stay.channel === 'Direct' ? (
                   <>
                     {stay.status !== 'blocked' && (
@@ -727,7 +871,7 @@ export default function Page() {
                       type="number"
                       step=".01"
                       required
-                      defaultValue={d.org.tax_percentage}
+                      defaultValue={d.org.tax_percentage ?? undefined}
                     />
                   </label>
                   <label>
@@ -737,7 +881,7 @@ export default function Page() {
                       type="number"
                       step=".01"
                       required
-                      defaultValue={d.org.tourism_fee}
+                      defaultValue={d.org.tourism_fee ?? undefined}
                     />
                   </label>
                   <button className="primary">Save tax rules</button>
@@ -747,12 +891,7 @@ export default function Page() {
                   Enable push alerts
                 </button>
                 {!d.local && (
-                  <button
-                    onClick={async () => {
-                      await api('logout', {})
-                      location.reload()
-                    }}
-                  >
+                  <button onClick={signOut}>
                     <LogOut />
                     Sign out
                   </button>

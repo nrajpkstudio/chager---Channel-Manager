@@ -2,6 +2,7 @@ import { randomBytes, createCipheriv, createDecipheriv, createHmac, timingSafeEq
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { KMSClient, GenerateDataKeyCommand, DecryptCommand } from '@aws-sdk/client-kms'
 import { z } from 'zod'
+import { assertNoTransaction } from '../db'
 export function secret(name: string) {
   const value = process.env[name]
   if (value) {
@@ -57,8 +58,9 @@ export class LocalKMS implements Provider {
   }
 }
 export class AwsKMS implements Provider {
-  private kms = new KMSClient({})
+  private kms = new KMSClient({ maxAttempts: 3, requestHandler: { requestTimeout: 5000 } })
   async generate(context: string) {
+    assertNoTransaction()
     const r = await this.kms.send(
       new GenerateDataKeyCommand({
         KeyId: process.env.KMS_KEY_ID,
@@ -70,6 +72,7 @@ export class AwsKMS implements Provider {
     return { key: Buffer.from(r.Plaintext), wrapped: Buffer.from(r.CiphertextBlob), keyId: r.KeyId }
   }
   async unwrap(wrapped: Buffer, keyId: string, context: string) {
+    assertNoTransaction()
     const r = await this.kms.send(
       new DecryptCommand({ KeyId: keyId, CiphertextBlob: wrapped, EncryptionContext: { context } }),
     )

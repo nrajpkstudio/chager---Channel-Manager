@@ -15,7 +15,7 @@ import * as SecureStore from 'expo-secure-store'
 import { mobileSession, type Login, type Session } from '@chager/shared'
 import Feather from '@expo/vector-icons/Feather'
 import { Button, fieldStyle } from './ui'
-import { signIn, errorText, origin } from './client'
+import { signIn, signOut, errorText, origin } from './client'
 import { disablePush } from './push'
 
 const key = 'chager.session'
@@ -43,12 +43,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       SecureStore.deleteItemAsync(key + '.enabled'),
     ]).catch(() => Alert.alert('Unable to clear the secure store.'))
     if (session)
-      void disablePush(session.token).catch(() =>
-        Alert.alert(
-          'Signed out',
-          'Could not unregister this device. Turn off notifications in device settings.',
-        ),
-      )
+      void disablePush(session.token)
+        .catch(() =>
+          Alert.alert(
+            'Signed out',
+            'Could not unregister this device. Turn off notifications in device settings.',
+          ),
+        )
+        // Last, because unregistering still needs the session. An expired one is already over.
+        .then(() => signOut(session.token))
+        .catch(() => undefined)
   }
   useEffect(() => {
     if (!session) return

@@ -4,6 +4,29 @@ const date = z.iso.date(),
   uuid = z.uuid(),
   name = z.string().trim().min(1).max(120)
 const range = { unit: uuid, start: date, end: date }
+export const roles = [
+  'owner',
+  'admin',
+  'front_desk',
+  'revenue_manager',
+  'housekeeping',
+  'property_owner',
+] as const
+export const role = z.enum(roles)
+const guests = {
+  adults: z.number().int().min(1).max(50).optional(),
+  children: z.number().int().min(0).max(50).optional(),
+}
+// Managers may knowingly break a rate restriction. Nothing can override a room that is occupied.
+const override = z.boolean().optional()
+export const timezone = z.string().refine((zone) => {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: zone })
+    return true
+  } catch {
+    return false
+  }
+})
 export const changeSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('rate'),
@@ -14,11 +37,22 @@ export const changeSchema = z.discriminatedUnion('action', [
     ctd: z.boolean(),
     stop: z.boolean(),
   }),
-  z.object({ action: z.literal('book'), ...range, guest: name, email: z.email().optional() }),
+  z.object({
+    action: z.literal('book'),
+    ...range,
+    ...guests,
+    guest: name,
+    email: z.email().optional(),
+    hold: z.number().int().min(5).max(10080).optional(),
+    override,
+  }),
+  z.object({ action: z.literal('confirm'), id: uuid }),
+  z.object({ action: z.literal('move'), id: uuid, unit: uuid, override }),
+  z.object({ action: z.literal('no_show'), id: uuid }),
   z.object({ action: z.literal('block'), ...range }),
   z.object({ action: z.literal('unblock'), id: uuid, day: date }),
   z.object({ action: z.literal('cancel'), id: uuid }),
-  z.object({ action: z.literal('extend'), id: uuid, end: date }),
+  z.object({ action: z.literal('extend'), id: uuid, end: date, override }),
   z.object({ action: z.literal('sync') }),
   z.object({
     action: z.literal('property'),
@@ -29,7 +63,52 @@ export const changeSchema = z.discriminatedUnion('action', [
     city: name,
     address: name,
     country: z.string().length(2),
+    timezone: timezone.optional(),
   }),
+  z.object({
+    action: z.literal('property_settings'),
+    id: uuid,
+    property: name.optional(),
+    timezone: timezone.nullable().optional(),
+    tax: z.number().min(0).max(100).nullable().optional(),
+    fee: z.number().min(0).max(100000).nullable().optional(),
+  }),
+  z.object({
+    action: z.literal('unit_add'),
+    type: uuid,
+    units: z.array(name).min(1).max(100),
+  }),
+  z.object({
+    action: z.literal('unit_update'),
+    id: uuid,
+    unit: name.optional(),
+    status: z.enum(['active', 'maintenance', 'archived']).optional(),
+    housekeeper: name.nullable().optional(),
+  }),
+  z.object({
+    action: z.literal('unit_type_update'),
+    id: uuid,
+    room: name.optional(),
+    max_occupancy: z.number().int().min(1).max(50).optional(),
+    base_occupancy: z.number().int().min(1).max(50).optional(),
+  }),
+  z.object({
+    action: z.literal('rule_add'),
+    kind: z.enum(['season', 'maintenance']),
+    name,
+    rrule: z.string().min(1).max(300),
+    start: date,
+    nights: z.number().int().min(1).max(90),
+    unit: uuid,
+    price: z.number().min(0).max(10000000).optional(),
+    min: z.number().int().min(1).max(365).optional(),
+  }),
+  z.object({ action: z.literal('rule_remove'), id: uuid }),
+  z.object({ action: z.literal('alert_ack'), id: uuid }),
+  z.object({ action: z.literal('delivery_retry'), id: uuid }),
+  z.object({ action: z.literal('delivery_quarantine'), id: uuid }),
+  z.object({ action: z.literal('webhook_retry'), id: uuid }),
+  z.object({ action: z.literal('webhook_quarantine'), id: uuid }),
   z.object({ action: z.literal('clean'), id: uuid, value: housekeeping }),
   z.object({
     action: z.literal('reply'),
@@ -55,8 +134,22 @@ export const changeSchema = z.discriminatedUnion('action', [
 ])
 export type Change = z.infer<typeof changeSchema>
 const permissions: Record<string, Change['action'][]> = {
-  front_desk: ['read', 'reply', 'payment', 'book', 'extend', 'cancel', 'block', 'unblock', 'subscribe'],
-  revenue_manager: ['rate', 'markup', 'sync'],
+  front_desk: [
+    'read',
+    'reply',
+    'payment',
+    'book',
+    'confirm',
+    'move',
+    'no_show',
+    'extend',
+    'cancel',
+    'block',
+    'unblock',
+    'subscribe',
+    'alert_ack',
+  ],
+  revenue_manager: ['rate', 'markup', 'sync', 'delivery_retry', 'rule_add', 'rule_remove'],
   housekeeping: ['clean'],
 }
 export const canChange = (role: string, action: Change['action']) =>
@@ -82,9 +175,9 @@ export const workspace = z.object({
     name: z.string(),
     default_currency: z.string(),
     today: date,
-    tax_percentage: z.string(),
-    tourism_fee: z.string(),
-    billing_status: z.string(),
+    tax_percentage: z.string().nullable(),
+    tourism_fee: z.string().nullable(),
+    billing_status: z.string().nullable(),
   }),
   user: z.string(),
   role: z.string(),
@@ -100,20 +193,23 @@ export const workspace = z.object({
       type: uuid,
       property: z.string(),
       city: z.string(),
-      price: z.number(),
+      price: z.number().nullable(),
       plan: uuid,
     }),
   ),
   bookings: z.array(
     z.object({
       id: uuid,
-      unit: uuid,
+      // An overbooked stay has no room yet.
+      unit: uuid.nullable(),
+      type: uuid,
       start: date,
       end: date,
       guest: z.string(),
       channel: z.string(),
-      status: z.enum(['confirmed', 'hold', 'blocked']),
+      status: z.enum(['confirmed', 'hold', 'blocked', 'overbooked']),
       amount: z.number(),
+      paid: z.number(),
       currency: z.string(),
     }),
   ),
@@ -158,6 +254,16 @@ export const workspace = z.object({
     }),
   ),
   health: z.object({ pending: z.number(), failed: z.number(), stamp: z.iso.datetime().nullable() }),
+  tasks: z.array(z.object({ unit: uuid, reason: z.enum(['assigned', 'turnover']), due: date })),
+  alerts: z.array(
+    z.object({
+      id: uuid,
+      severity: z.enum(['high', 'normal']),
+      kind: z.string(),
+      message: z.string(),
+      stamp: z.iso.datetime(),
+    }),
+  ),
 })
 export type Workspace = z.infer<typeof workspace>
 export type Unit = Workspace['units'][number]
@@ -173,4 +279,5 @@ export const api = {
   workspace: { path: '/workspace', output: workspace },
   change: { path: '/change', input: changeSchema, output: ok },
   push: { path: '/mobile/push-token', input: pushRegistration, output: ok },
+  logout: { path: '/logout', output: ok },
 } as const

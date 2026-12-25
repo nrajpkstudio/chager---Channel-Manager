@@ -7,3 +7,12 @@ packages:
 onlyBuiltDependencies:
   - esbuild
   - sharp
+overrides:
+  # Next pins a version with known file-read flaws. This is the same major version.
+  next>postcss: ^8.5.35
+auditConfig:
+  ignoreGhsas:
+    # zod 3 inside Expo's command line tool. It never handles user input or ships to a server.
+    - GHSA-mrhx-c7xc-m3w5
+    # Expo Router 55 parses its own links with this. The worst case is one phone closing a bad link.
+    - GHSA-qr28-fpjm-wq7f

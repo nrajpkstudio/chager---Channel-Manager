@@ -3,6 +3,7 @@ import {
   resolveChannelPrice,
   assign,
   availability,
+  shift,
   taxBreakdown,
   type RatePlanNode,
 } from '../packages/ari-engine'
@@ -88,3 +89,28 @@ it('retries the next unit when concurrent assignments race', async () => {
     await f.cleanup()
   }
 })
+it('never deadlocks when many bookings for one room type arrive together', async () => {
+  const f = await fixture(4)
+  try {
+    for (let round = 0; round < 25; round++) {
+      const results = await Promise.all(
+        Array.from({ length: 8 }, () =>
+          tenant(f.org, (tx) =>
+            assign(tx, {
+              type: f.type,
+              start: shift(day, round * 5),
+              end: shift(day, round * 5 + 4),
+              guest: 'Joe',
+              amount: 50,
+              channel: 'direct',
+              status: 'confirmed',
+            }),
+          ),
+        ),
+      )
+      expect(results.filter(Boolean)).toHaveLength(4)
+    }
+  } finally {
+    await f.cleanup()
+  }
+}, 20000)

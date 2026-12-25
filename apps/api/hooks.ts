@@ -1,33 +1,85 @@
+import { createHash } from 'node:crypto'
+import type { IncomingHttpHeaders } from 'node:http'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
+import { production } from '../../packages/config'
 import { tenant, orgs } from '../../packages/db'
-import { validSignature } from '../../packages/adapters'
-import { sign, secret } from '../../packages/security'
-export const hookKey = (org: string, provider: string) =>
-  sign(secret('WEBHOOK_SECRET'), org + ':' + provider)
+import { secret, sign, verify } from '../../packages/security'
+import { stripeEvent } from './stripe'
+export const hookKey = (org: string, provider: string, name = 'WEBHOOK_SECRET') =>
+  sign(secret(name), org + ':' + provider)
+/** Channex cannot sign a body, but it can send a fixed header. Configure this value on its webhook. */
+export const hookToken = (org: string, provider: string, name?: string) =>
+  sign(hookKey(org, provider, name), 'token')
+const tolerance = 300000
+/** Seconds, milliseconds or an ISO time. Providers that omit the zone mean UTC. */
+export function moment(value: unknown) {
+  if (typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value))) {
+    const n = Number(value)
+    return n < 1e11 ? n * 1000 : n
+  }
+  if (typeof value !== 'string') return NaN
+  return Date.parse(/(Z|[+-]\d\d:?\d\d)$/.test(value) ? value : value.replace(' ', 'T') + 'Z')
+}
+export function verifyHook(
+  org: string,
+  provider: string,
+  raw: string,
+  headers: IncomingHttpHeaders,
+  now = Date.now(),
+) {
+  const fresh = (value: unknown) => Math.abs(now - moment(value)) <= tolerance
+  // The previous secret keeps working while a rotation is rolled out to the provider.
+  const names = [
+    'WEBHOOK_SECRET',
+    ...(process.env.WEBHOOK_SECRET_PREVIOUS ? ['WEBHOOK_SECRET_PREVIOUS'] : []),
+  ]
+  const signature = headers['x-signature'],
+    stamp = headers['x-timestamp'],
+    token = headers['x-channex-token']
+  if (typeof signature === 'string' && typeof stamp === 'string')
+    return (
+      fresh(stamp) &&
+      names.some((n) =>
+        verify(hookKey(org, provider, n), stamp + '.' + raw, signature.replace(/^sha256=/, '')),
+      )
+    )
+  if (provider !== 'channex' || typeof token !== 'string') return false
+  // Constant-time comparison of the shared header, then the provider's own send time.
+  if (!names.some((n) => verify(hookKey(org, provider, n), 'token', token))) return false
+  const body = z.object({ timestamp: z.unknown() }).safeParse(JSON.parse(raw))
+  return body.success && fresh(body.data.timestamp)
+}
+const envelope = z.object({
+  id: z.string().min(1).max(200).optional(),
+  event: z.string().max(100),
+  property_id: z.string().optional(),
+  payload: z.unknown(),
+})
 export async function hooks(app: FastifyInstance) {
   app.removeContentTypeParser('application/json')
   app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) =>
     done(null, body),
   )
+  app.post('/hooks/stripe', async (req) =>
+    stripeEvent(z.string().parse(req.body), String(req.headers['stripe-signature'] ?? '')),
+  )
   app.post('/hooks/:org/:provider', async (req, reply) => {
     const { org, provider } = z
       .object({ org: z.uuid(), provider: z.enum(['mock', 'channex']) })
       .parse(req.params)
+    if (provider === 'mock' && production()) return reply.code(404).send({ error: 'Not found' })
     const raw = z.string().parse(req.body)
-    if (
-      !orgs().includes(org) ||
-      !validSignature(hookKey(org, provider), raw, String(req.headers['x-signature'] ?? ''))
-    )
+    if (!orgs().includes(org) || !verifyHook(org, provider, raw, req.headers))
       return reply.code(401).send({ error: 'Invalid signature' })
-    const event = z
-      .object({ id: z.string().min(1).max(200), event: z.string(), payload: z.unknown() })
-      .parse(JSON.parse(raw))
+    const event = envelope.parse(JSON.parse(raw))
+    // Without a provider ID, the exact bytes identify a repeat.
+    const id = event.id ?? createHash('sha256').update(raw).digest('hex')
     const accepted = await tenant(org, (tx) =>
       tx.rows(
         `insert into webhook_inbox(provider_code,event_type,external_event_id,headers,payload)
  values($1,$2,$3,$4,$5) on conflict do nothing returning id`,
-        [provider, event.event, event.id, { 'content-type': req.headers['content-type'] }, raw],
+        [provider, event.event, id, { 'content-type': req.headers['content-type'] }, raw],
       ),
     )
     return { accepted: accepted.length === 1 }

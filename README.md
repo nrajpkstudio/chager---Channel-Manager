@@ -35,17 +35,74 @@ To test the production frontend, stop the dev processes. Run `pnpm exec turbo ru
 
 Drag across vacant calendar cells to edit prices, restrictions, blocks or a direct stay. A rate affects its room type and a block affects a single physical door. Keyboard users can move with arrows and press R or B. Use Cmd/Ctrl+K for guest and room lookup. Click sync health to inspect recent deliveries. Inbox replies can include HTTPS attachments and be scheduled.
 
-The ledger uses half-open dates. The database rejects overlapping holds, confirmed stays and blocks on one physical unit. The engine uses savepoints to retry competing assignments and sends new inventory calculations through the transactional outbox. SQL uses the restricted chager_runtime role and transaction-local `set_config('app.current_org_id', $1, true)`, the parameterized equivalent of SET LOCAL. Migration and fixture cleanup privileges must remain isolated from request processing. Use a dedicated runtime login with membership in chager_runtime in a deployment, and a separate administrative login for migration.
+The ledger uses half-open dates. The database rejects overlapping holds, confirmed stays and blocks on one physical unit. The engine uses savepoints to retry competing assignments and sends new inventory calculations through the transactional outbox. SQL uses the restricted chager_runtime role and transaction-local `set_config('app.current_org_id', $1, true)`, the parameterized equivalent of SET LOCAL. Requests never use migration privileges.
 
 ## Deployment configuration
 
-- Provision a workspace with `pnpm provision` and exported `ORG_ID` (UUID), `ORG_SLUG`, `ORG_NAME`, `OWNER_ID` and optionally `STRIPE_CUSTOMER_ID`. Include each provisioned UUID in comma-separated `ORG_IDS` for webhook and worker routing. Restart workers on membership list changes.
-- Use `NODE_ENV=production`, HTTPS termination with TLS 1.3, and a trusted proxy. Set independent base64-encoded 32-byte `SESSION_KEY` and `WEBHOOK_SECRET`. Supply `AUTH_USERS` securely as a JSON array of records with unique user, org, salt, hash and otp fields. The hash is the hex encoding of Node scrypt(password, salt, 32). The otp field holds the base32 authenticator seed. User IDs must be members of the corresponding organization. Authenticated sessions are signed, HTTP-only and secure. Never expose the local demo as a production tenant.
-- Configure AWS region, credentials and `KMS_KEY_ID`, then select `KMS_MODE=aws`. A new random data key encrypts each credential with AES-256-GCM and authenticated organization/channel context. Existing local envelopes require re-encryption or reconnection before switching providers.
-- The local OAuth simulator exercises consent, callback, listing review and initial sync. Live operation requires a partner-approved OAuth broker. Configure `APP_ORIGIN`, `OAUTH_AUTHORIZE_URL`, `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`, `OAUTH_TOKEN_URL`, `OAUTH_LISTINGS_URL` and `CHANNEX_URL` (defaults to staging). The callback is `/api/oauth/callback`. The broker must return a Channex-compatible access token and an array of listings matching the schema in apps/api/connect.ts. Each listing maps to an existing room type. OAuth state is process-local and expires in ten minutes. Use sticky routing if scaling out the API.
-- Send JSON events containing id, event and payload to `/api/hooks/{organization UUID}/{provider}` for mock or channex. Provide the SHA-256 HMAC of the exact body as the hex x-signature header. Use an organization-specific signing key derived by hookKey in apps/api/hooks.ts, never the master secret. The Channex bridge must provide booking_id and property_id. Outbound ARI is grouped by tenant, room type, rate plan and adjacent dates. A six-hour worker pulls reservations and republishes the next 365 days.
-- Optional credentials include `STRIPE_SECRET_KEY` for an active_units meter and Checkout links, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` for Web Push, and `OTEL_EXPORTER_OTLP_ENDPOINT` for traces. Configure the Stripe meter for last-value usage. Payment links initiate checkout. Settlement accounting requires a separate payment confirmation integration.
+[PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) lists what is verified in code and what still needs outside setup before real guests use the system.
+
+### Build and run
+
+```sh
+pnpm install --frozen-lockfile
+pnpm migrate
+pnpm --filter api --filter worker --filter web build
+```
+
+Start each service from its own folder with `pnpm start`. The API and worker start scripts set `NODE_ENV=production`. In production both exit with code 1 and name every setting that is missing, a development default or invalid. Demo sign-in, the mock channel, its webhook and the consent simulator do not exist in production, and `pnpm seed` refuses to run.
+
+- The API serves `/healthz` (process is up) and `/readyz` (database and Redis answer) on `API_PORT`, default 4000. The worker serves both on `WORKER_HEALTH_PORT`, default 4001. Both listen on loopback unless `API_HOST` or `WORKER_HEALTH_HOST` says otherwise.
+- `SIGTERM` and `SIGINT` stop new work, finish what is running, close live streams and exit. Allow 30 seconds before killing a process.
+
+### Required settings
+
+| Setting                         | Meaning                                                                                                                                                              |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                  | Login used by the API and worker. It must own nothing and be a member of `chager_runtime`.                                                                           |
+| `MIGRATION_DATABASE_URL`        | Owner login used only by `pnpm migrate`. Migration grants `chager_runtime` to the login in `DATABASE_URL`. Do not give this to the services.                         |
+| `REDIS_URL`                     | Queues, session revocation, rate limits and connection state. Use persistence and `noeviction`.                                                                      |
+| `SESSION_KEY`, `WEBHOOK_SECRET` | Two different 32-byte random values, base64 encoded.                                                                                                                 |
+| `ORG_IDS`                       | Comma-separated tenant UUIDs. Restart the API and worker after changing it.                                                                                          |
+| `KMS_MODE=aws`, `KMS_KEY_ID`    | Key that wraps channel credentials and authenticator seeds. Supply AWS region and credentials the usual way. Credentials made with `local_mock` must be reconnected. |
+| `APP_ORIGIN`                    | Public `https://` origin of the web app (API only).                                                                                                                  |
+
+### Optional settings
+
+| Setting                                                  | Default     | Meaning                                                                                                                                               |
+| -------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `API_HOST`, `WORKER_HEALTH_HOST`                         | `127.0.0.1` | Listening address.                                                                                                                                    |
+| `CORS_ORIGINS`                                           | none        | Extra browser origins, comma separated.                                                                                                               |
+| `TRUST_PROXY`                                            | loopback    | Proxy addresses allowed to state the client IP. Set this when the load balancer is on another machine, otherwise every visitor shares one rate limit. |
+| `DB_POOL_MAX`                                            | 10          | Connections per process. Statements stop after 5 seconds and lock waits after 2.                                                                      |
+| `ARI_JOBS_PER_MINUTE`                                    | 60          | Outbound price and availability jobs per tenant. Set it from your provider agreement.                                                                 |
+| `SSE_INTERVAL_MS`                                        | 3000        | How often open dashboards check for changes.                                                                                                          |
+| `ALLOW_LOOPBACK_SERVICES=1`                              | off         | Permits a local database or Redis address in production, for a sidecar proxy.                                                                         |
+| `WEBHOOK_SECRET_PREVIOUS`                                | none        | Keeps old webhook signatures valid during a rotation.                                                                                                 |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`             | none        | Usage metering, guest payment links and the signed `/api/hooks/stripe` endpoint.                                                                      |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | none        | Browser notifications.                                                                                                                                |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`                            | none        | Worker traces.                                                                                                                                        |
+
+### People
+
+`pnpm provision` creates a workspace from `ORG_ID` (UUID), `ORG_SLUG`, `ORG_NAME`, `OWNER_ID` and optionally `STRIPE_CUSTOMER_ID`. The first owner signs in through `AUTH_USERS`, a JSON array of records with user, org, salt, hash and otp. The hash is the hex encoding of Node `scrypt(password, salt, 32)` and otp is the base32 authenticator seed. Everyone else joins by invitation: `POST /api/team/invite` returns a one-time token to pass on, and `POST /api/team/accept` sets that person's password and authenticator. `/api/team/role` and `/api/team/remove` end the person's sessions at once.
+
+### Webhooks
+
+Bookings arrive at `/api/hooks/{organization UUID}/channex`. A sender proves itself in one of two ways, and events more than five minutes old or early are refused.
+
+- A bridge sends `x-timestamp` and `x-signature`, the hex HMAC-SHA256 of `timestamp + "." + body` under the tenant key from `hookKey` in `apps/api/hooks.ts`.
+- Channex cannot sign a body, so configure it to send the header `x-channex-token` with the value printed below. The body's own `timestamp` is checked for freshness.
+
+```sh
+ORG_ID=... WEBHOOK_SECRET=... pnpm exec tsx -e "import('./apps/api/hooks.ts').then((h) => console.log(h.hookToken(process.env.ORG_ID, 'channex')))"
+```
+
+Never hand out `WEBHOOK_SECRET` itself. In Stripe, send these events to `/api/hooks/stripe`: `customer.subscription.created`, `.updated` and `.deleted`; `checkout.session.completed`, `.async_payment_succeeded` and `.expired`; `charge.refunded` and `charge.dispute.created`.
+
+### Connecting channels
+
+Live connection needs a partner-approved OAuth broker. Configure `OAUTH_AUTHORIZE_URL`, `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`, `OAUTH_TOKEN_URL`, `OAUTH_LISTINGS_URL` and `CHANNEX_URL` (defaults to staging). The callback is `/api/oauth/callback`. The broker must accept PKCE and return a Channex-compatible access token and an array of listings matching the schema in `apps/api/connect.ts`. Connection state lives in Redis for ten minutes and works once, on any API instance.
 
 ## Release scope
 
-The local workflow and mocked partner contracts are tested. Real partner access, token lifecycle, production credentials, external billing, notification delivery, tracing export, regulatory approval, uptime and high-volume latency need deployment-specific validation. Direct Airbnb and Booking.com connectivity certification, special offers, channel-specific cancellation policies and a full listing-content management UI are outside the verified local workflow.
+The local workflow and mocked partner contracts are tested. Real partner access, token lifecycle, production credentials, external billing, notification delivery, tracing export, regulatory approval, uptime and high-volume latency need deployment-specific validation. [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) records each one. Direct Airbnb and Booking.com connectivity certification, special offers, channel-specific cancellation policies and a full listing-content management UI are outside the verified local workflow.

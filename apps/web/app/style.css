@@ -595,6 +595,17 @@ main {
   margin-top: 22px;
   padding: 0 16px;
 }
+.notices {
+  margin-bottom: 22px;
+  padding: 0 16px;
+}
+.rooms {
+  padding: 0 16px;
+}
+.rooms select {
+  width: 150px;
+  flex: none;
+}
 .records .list {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr 1fr 0.6fr 20px;
