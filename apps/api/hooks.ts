@@ -4,14 +4,11 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { production } from '../../packages/config'
 import { serves, tenant } from '../../packages/db'
-import { secret, sign, verify } from '../../packages/security'
+import { hookKey, verify } from '../../packages/security'
 import { stripeEvent } from './stripe'
-export const hookKey = (org: string, provider: string, name = 'WEBHOOK_SECRET') =>
-  sign(secret(name), org + ':' + provider)
-/** Channex cannot sign a body, but it can send a fixed header. Configure this value on its webhook. */
-export const hookToken = (org: string, provider: string, name?: string) =>
-  sign(hookKey(org, provider, name), 'token')
 const tolerance = 300000
+// Channex keeps retrying an event for a day. A repeat is harmless: it only names a booking, which is then fetched.
+const retried = 25 * 3600000
 /** Seconds, milliseconds or an ISO time. Providers that omit the zone mean UTC. */
 export function moment(value: unknown) {
   if (typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value))) {
@@ -28,7 +25,8 @@ export function verifyHook(
   headers: IncomingHttpHeaders,
   now = Date.now(),
 ) {
-  const fresh = (value: unknown) => Math.abs(now - moment(value)) <= tolerance
+  const fresh = (value: unknown, age = tolerance) =>
+    now - moment(value) <= age && moment(value) - now <= tolerance
   // The previous secret keeps working while a rotation is rolled out to the provider.
   const names = [
     'WEBHOOK_SECRET',
@@ -48,7 +46,17 @@ export function verifyHook(
   // Constant-time comparison of the shared header, then the provider's own send time.
   if (!names.some((n) => verify(hookKey(org, provider, n), 'token', token))) return false
   const body = z.object({ timestamp: z.unknown() }).safeParse(JSON.parse(raw))
-  return body.success && fresh(body.data.timestamp)
+  return body.success && fresh(body.data.timestamp, retried)
+}
+/** A booking change or a message has its own ID, so the same one is recognized however it arrives. */
+const named = z.object({ revision_id: z.string().min(1).max(100) })
+const written = z.object({ id: z.string().min(1).max(100), message_thread_id: z.string() })
+function identity(event: z.infer<typeof envelope>) {
+  if (event.id) return event.id
+  const change = event.event.startsWith('booking') && named.safeParse(event.payload).data
+  if (change) return 'revision:' + change.revision_id
+  const message = event.event === 'message' && written.safeParse(event.payload).data
+  if (message) return 'message:' + message.id
 }
 const envelope = z.object({
   id: z.string().min(1).max(200).optional(),
@@ -74,7 +82,7 @@ export async function hooks(app: FastifyInstance) {
       return reply.code(401).send({ error: 'Invalid signature' })
     const event = envelope.parse(JSON.parse(raw))
     // Without a provider ID, the exact bytes identify a repeat.
-    const id = event.id ?? createHash('sha256').update(raw).digest('hex')
+    const id = identity(event) ?? createHash('sha256').update(raw).digest('hex')
     const accepted = await tenant(org, (tx) =>
       tx.rows(
         `insert into webhook_inbox(provider_code,event_type,external_event_id,headers,payload)

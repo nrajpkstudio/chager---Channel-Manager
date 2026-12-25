@@ -50,3 +50,12 @@ export const signals = (org: string) =>
         (select extract(epoch from now()-max(processed_at))::int from ari_outbox where status='completed') sync_lag`,
     ),
   )
+/** Between one and five in the morning where the hotel is. */
+export const night = async (org: string) =>
+  (
+    await tenant(org, (tx) =>
+      tx.one<{ quiet: boolean }>(
+        'select extract(hour from now() at time zone timezone) between 1 and 4 quiet from organizations',
+      ),
+    )
+  ).quiet

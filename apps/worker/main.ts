@@ -6,8 +6,10 @@ import { cache, closeCache, once } from '../../packages/cache'
 import { production } from '../../packages/config'
 import { closePools, enforceRuntimeRole, pool, tenant } from '../../packages/db'
 import { log, reason } from '../../packages/log'
-import { processInbox, reconcile, sendMessages } from './inbox'
-import { expireHolds, extendSchedules, signals } from './lifecycle'
+import { collect, processInbox, reconcile, sendMessages } from './inbox'
+import { channex } from '../../packages/adapters'
+import { refresh } from '../../packages/adapters/provision'
+import { expireHolds, extendSchedules, night, signals } from './lifecycle'
 import { notify, vapid } from './notify'
 import { distribution } from './sync'
 import { serveNew } from './tenants'
@@ -83,11 +85,20 @@ function serve(org: string) {
   periodic('holds:' + org, 30000, () => expireHolds(org))
   periodic('signals:' + org, 60000, async () => log('info', 'signals', { org, ...(await signals(org)) }))
   periodic('rules:' + org, 600000, () => scheduled('rules:' + org, 86400, () => extendSchedules(org)))
-  periodic('reconcile:' + org, 600000, () => scheduled('reconcile:' + org, 21600, () => reconcile(org)))
+  // A full send is allowed once a day, while the hotel is quiet. Everything else goes out as it changes.
+  periodic('reconcile:' + org, 600000, async () => {
+    if (await night(org)) await scheduled('reconcile:' + org, 72000, () => reconcile(org))
+  })
+  if (channex.ready) periodic('rooms:' + org, 20000, () => refresh(org))
   periodic('meter:' + org, 3600000, () => scheduled('meter:' + org, 43200, () => meter(org)))
   workers.push(worker)
 }
 await serveNew(served, serve)
+// Bookings normally arrive by themselves. This finds any whose notice was lost.
+if (channex.ready)
+  periodic('feed', 60000, async () => {
+    if (await once('channex:feed', 230)) await collect([...served])
+  })
 // A workspace that has just signed up starts syncing without a restart.
 if (process.env.ORG_IDS === 'all')
   periodic('tenants', 15000, async () => {

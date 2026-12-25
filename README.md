@@ -33,7 +33,7 @@ To test the production frontend, stop the dev processes. Run `pnpm exec turbo ru
 
 ## Operating the workspace
 
-Drag across vacant calendar cells to edit prices, restrictions, blocks or a direct stay. A rate affects its room type and a block affects a single physical door. Keyboard users can move with arrows and press R or B. Use Cmd/Ctrl+K for guest and room lookup. Click sync health to inspect recent deliveries. Inbox replies can include HTTPS attachments and be scheduled.
+Drag across vacant calendar cells to edit prices, restrictions, blocks or a direct stay. A rate affects its room type and a block affects a single physical door. Keyboard users can move with arrows and press R or B. Use Cmd/Ctrl+K for guest and room lookup. Click sync health to inspect recent deliveries, with the provider's task ID for each. Room types and extra rates are added under Properties & Rates, where **Change prices** edits several rates over several dates and sends them as one update. Inbox replies can include HTTPS attachments and be scheduled.
 
 The ledger uses half-open dates. The database rejects overlapping holds, confirmed stays and blocks on one physical unit. The engine uses savepoints to retry competing assignments and sends new inventory calculations through the transactional outbox. SQL uses the restricted chager_runtime role and transaction-local `set_config('app.current_org_id', $1, true)`, the parameterized equivalent of SET LOCAL. Requests never use migration privileges.
 
@@ -54,17 +54,40 @@ Start each service from its own folder with `pnpm start`. The API and worker sta
 - The API serves `/healthz` (process is up) and `/readyz` (database and Redis answer) on `API_PORT`, default 4000. The worker serves both on `WORKER_HEALTH_PORT`, default 4001. Both listen on loopback unless `API_HOST` or `WORKER_HEALTH_HOST` says otherwise.
 - `SIGTERM` and `SIGINT` stop new work, finish what is running, close live streams and exit. Allow 30 seconds before killing a process.
 
+### The guestfrom.app server
+
+`deploy/` runs everything on one Ubuntu 24.04 machine that can also host other sites. The website listens on 3200, the API on 4000 and the worker on 4001, all on loopback behind Caddy, each as a systemd service with a memory limit. PostgreSQL and Redis run on the same machine.
+
+1. Copy `deploy/` to the server and run `setup.sh` once. It installs PostgreSQL and Redis, creates the logins and writes fresh secrets to `/srv/guestfrom/guestfrom.env`. Add the key service and email settings to that file.
+2. Run `deploy/release.sh <ssh host>` from this checkout for the first release and every later one. It sends the source without `.env` files, builds on the server, migrates, restarts and waits for all three health checks. It keeps the previous release.
+3. Point the domain at the server, then append `guestfrom.caddy` to `/etc/caddy/Caddyfile`, run `caddy validate` and reload Caddy.
+
+A dump of the database is written to `/srv/guestfrom/backups` every night and kept for a week. It is on the same disk, so copy it elsewhere before real guests depend on it.
+
+### The iPhone app
+
+Release builds only talk to an `https://` API. From `apps/mobile`, with Xcode signed in to the Apple team:
+
+```sh
+export EXPO_PUBLIC_API_URL=https://guestfrom.app/api
+npx expo prebuild -p ios && (cd ios && pod install)
+xcodebuild archive -workspace ios/Guestfrom.xcworkspace -scheme Guestfrom -configuration Release -destination 'generic/platform=iOS' -archivePath build/Guestfrom.xcarchive CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM=<team id> -allowProvisioningUpdates
+```
+
+Then upload it from Xcode's Organizer. Raise `ios.buildNumber` in `app.json` for every upload.
+
 ### Required settings
 
-| Setting                         | Meaning                                                                                                                                                                    |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                  | Login used by the API and worker. It must own nothing and be a member of `chager_runtime`.                                                                                 |
-| `MIGRATION_DATABASE_URL`        | Owner login used only by `pnpm migrate`. Migration grants `chager_runtime` to the login in `DATABASE_URL`. Do not give this to the services.                               |
-| `REDIS_URL`                     | Queues, session revocation, rate limits and connection state. Use persistence and `noeviction`.                                                                            |
-| `SESSION_KEY`, `WEBHOOK_SECRET` | Two different 32-byte random values, base64 encoded.                                                                                                                       |
-| `ORG_IDS`                       | `all` to serve every workspace, including ones that sign up later, or a comma-separated list of tenant UUIDs. A fixed list needs an API and worker restart after a change. |
-| `KMS_MODE=aws`, `KMS_KEY_ID`    | Key that wraps channel credentials and authenticator seeds. Supply AWS region and credentials the usual way. Credentials made with `local_mock` must be reconnected.       |
-| `APP_ORIGIN`                    | Public `https://` origin of the web app (API only).                                                                                                                        |
+| Setting                                      | Meaning                                                                                                                                                                                                                                                                                |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                               | Login used by the API and worker. It must own nothing and be a member of `chager_runtime`.                                                                                                                                                                                             |
+| `MIGRATION_DATABASE_URL`                     | Owner login used only by `pnpm migrate`. Migration grants `chager_runtime` to the login in `DATABASE_URL`. Do not give this to the services.                                                                                                                                           |
+| `REDIS_URL`                                  | Queues, session revocation, rate limits and connection state. Use persistence and `noeviction`.                                                                                                                                                                                        |
+| `SESSION_KEY`, `WEBHOOK_SECRET`              | Two different 32-byte random values, base64 encoded.                                                                                                                                                                                                                                   |
+| `ORG_IDS`                                    | `all` to serve every workspace, including ones that sign up later, or a comma-separated list of tenant UUIDs. A fixed list needs an API and worker restart after a change.                                                                                                             |
+| `KMS_MODE=aws`, `KMS_KEY_ID`                 | Key that wraps channel credentials and authenticator seeds. Supply AWS region and credentials the usual way. Credentials made with `local_mock` must be reconnected.                                                                                                                   |
+| `KMS_MODE=oci`, `KMS_KEY_ID`, `KMS_ENDPOINT` | The same job done by an Oracle Cloud vault, in place of AWS. The key ID is the key's OCID and the endpoint is the vault's cryptographic endpoint. The server signs in as the Oracle machine it runs on, so that machine needs permission to use the key and nothing is stored on disk. |
+| `APP_ORIGIN`                                 | Public `https://` origin of the web app. The worker needs it too when Channex is on.                                                                                                                                                                                                   |
 
 ### Optional settings
 
@@ -80,6 +103,7 @@ Start each service from its own folder with `pnpm start`. The API and worker sta
 | `WEBHOOK_SECRET_PREVIOUS`                                | none        | Keeps old webhook signatures valid during a rotation.                                                                                                 |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`             | none        | Usage metering, guest payment links and the signed `/api/hooks/stripe` endpoint.                                                                      |
 | `RESEND_API_KEY`, `MAIL_FROM`                            | none        | Invitations and sign-up emails (API only). Verify the sending domain in Resend first. Example sender: `Guestfrom <invites@guestfrom.app>`.            |
+| `CHANNEX_API_KEY`, `CHANNEX_URL`                         | none        | Channel connections. Set both, for the API and worker.                                                                                                |
 | `SIGN_UP=open`                                           | closed      | Lets anyone create a workspace at `/signup` (API only). Needs email and `ORG_IDS=all`.                                                                |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | none        | Browser notifications.                                                                                                                                |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`                            | none        | Worker traces.                                                                                                                                        |
@@ -100,20 +124,29 @@ There is no guest email yet.
 
 ### Webhooks
 
-Bookings arrive at `/api/hooks/{organization UUID}/channex`. A sender proves itself in one of two ways, and events more than five minutes old or early are refused.
+Channel events arrive at `/api/hooks/{organization UUID}/channex`. A sender proves itself in one of two ways.
 
-- A bridge sends `x-timestamp` and `x-signature`, the hex HMAC-SHA256 of `timestamp + "." + body` under the tenant key from `hookKey` in `apps/api/hooks.ts`.
-- Channex cannot sign a body, so configure it to send the header `x-channex-token` with the value printed below. The body's own `timestamp` is checked for freshness.
-
-```sh
-ORG_ID=... WEBHOOK_SECRET=... pnpm exec tsx -e "import('./apps/api/hooks.ts').then((h) => console.log(h.hookToken(process.env.ORG_ID, 'channex')))"
-```
+- Channex sends the header `x-channex-token`. Guestfrom sets this up itself when a property is connected, with a different value for each workspace. Channex retries for a day, so an event is accepted for 25 hours. It only names a booking, which is then fetched from Channex, so a repeat cannot change anything.
+- A bridge sends `x-timestamp` and `x-signature`, the hex HMAC-SHA256 of `timestamp + "." + body` under the tenant key from `hookKey` in `packages/security/index.ts`. These are refused after five minutes.
 
 Never hand out `WEBHOOK_SECRET` itself. In Stripe, send these events to `/api/hooks/stripe`: `customer.subscription.created`, `.updated` and `.deleted`; `checkout.session.completed`, `.async_payment_succeeded` and `.expired`; `charge.refunded` and `charge.dispute.created`.
 
 ### Connecting channels
 
-Live connection needs a partner-approved OAuth broker. Configure `OAUTH_AUTHORIZE_URL`, `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`, `OAUTH_TOKEN_URL`, `OAUTH_LISTINGS_URL` and `CHANNEX_URL` (defaults to staging). The callback is `/api/oauth/callback`. The broker must accept PKCE and return a Channex-compatible access token and an array of listings matching the schema in `apps/api/connect.ts`. Connection state lives in Redis for ten minutes and works once, on any API instance.
+Guestfrom reaches Booking.com, Airbnb and others through [Channex](https://channex.io), with one Channex account for the whole business. Customers never see or enter a key.
+
+Set `CHANNEX_API_KEY` for the API and worker, and `CHANNEX_URL` to `https://staging.channex.io/api/v1` for testing or `https://app.channex.io/api/v1` once Channex has certified Guestfrom. Without a key, the connect screen says that channels are not switched on.
+
+An owner or admin then opens **Channels → Connect channel**, fills in the contact details channels insist on, and signs in to each channel on Channex's own page inside Guestfrom.
+
+- **Setting up.** The property, its room types, rates and webhook are created at Channex once, and later changes to names and rooms follow within a minute. The first update covers 500 nights in two calls.
+- **Sending.** Changes to one property within a couple of seconds go out together, at most one call for room counts and one for prices. Channex allows ten of each a minute for a property. Guestfrom sends eight, and keeps two for nights that must close at once. A booking sends only the new room count, unless it changes how long a stay can be. Everything is sent in full once a day at most, between one and five in the morning.
+- **Receiving.** A booking is confirmed to Channex only after it is saved here. Every five minutes the worker also collects any booking whose notice was lost or whose fetch failed during an outage. Guest messages and connection problems arrive the same way.
+- **Certification.** Sync health lists the task IDs that Channex's form asks for. [CHANNEX_CERTIFICATION.md](CHANNEX_CERTIFICATION.md) holds the answers from the test system.
+
+Guest messages need the Channex Messages app on each property, which Channex charges for separately. Attachments in replies are sent as a link.
+
+`apps/api/connect.ts` also holds an OAuth broker flow (`OAUTH_AUTHORIZE_URL`, `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`, `OAUTH_TOKEN_URL`, `OAUTH_LISTINGS_URL`) for a future direct partner. Nothing in the app uses it outside the local demo.
 
 ## Release scope
 

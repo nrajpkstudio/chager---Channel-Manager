@@ -27,6 +27,26 @@ export const timezone = z.string().refine((zone) => {
     return false
   }
 })
+const price = z.number().min(0).max(10000000),
+  nights = z.number().int().min(1).max(365)
+/** One row of a price edit. Anything left out keeps the value it had. */
+export const rateLine = z
+  .object({
+    plan: uuid,
+    start: date,
+    end: date,
+    price: price.optional(),
+    min: nights.optional(),
+    max: nights.optional(),
+    cta: z.boolean().optional(),
+    ctd: z.boolean().optional(),
+    stop: z.boolean().optional(),
+  })
+  .refine(
+    (l) => [l.price, l.min, l.max, l.cta, l.ctd, l.stop].some((v) => v !== undefined),
+    'Nothing to change',
+  )
+  .refine((l) => l.min === undefined || l.max === undefined || l.min <= l.max, 'Check the stay length')
 export const changeSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('rate'),
@@ -37,6 +57,7 @@ export const changeSchema = z.discriminatedUnion('action', [
     ctd: z.boolean(),
     stop: z.boolean(),
   }),
+  z.object({ action: z.literal('rates'), lines: z.array(rateLine).min(1).max(100) }),
   z.object({
     action: z.literal('book'),
     ...range,
@@ -49,7 +70,8 @@ export const changeSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('confirm'), id: uuid }),
   z.object({ action: z.literal('move'), id: uuid, unit: uuid, override }),
   z.object({ action: z.literal('no_show'), id: uuid }),
-  z.object({ action: z.literal('block'), ...range }),
+  // Further rooms of the same type may be blocked with it, whichever are free.
+  z.object({ action: z.literal('block'), ...range, rooms: z.number().int().min(1).max(100).optional() }),
   z.object({ action: z.literal('unblock'), id: uuid, day: date }),
   z.object({ action: z.literal('cancel'), id: uuid }),
   z.object({ action: z.literal('extend'), id: uuid, end: date, override }),
@@ -72,6 +94,33 @@ export const changeSchema = z.discriminatedUnion('action', [
     timezone: timezone.nullable().optional(),
     tax: z.number().min(0).max(100).nullable().optional(),
     fee: z.number().min(0).max(100000).nullable().optional(),
+    kind: z.enum(['hotel', 'apartment']).optional(),
+    email: z.email().max(254).optional(),
+    phone: z.string().trim().min(5).max(32).optional(),
+    address: name.optional(),
+    city: name.optional(),
+    region: name.optional(),
+    postal_code: z.string().trim().min(1).max(32).optional(),
+  }),
+  z.object({
+    action: z.literal('unit_type_add'),
+    property: uuid,
+    room: name,
+    units: z.array(name).min(1).max(100),
+    price: z.number().positive().max(10000000),
+    max_occupancy: z.number().int().min(1).max(50),
+  }),
+  z.object({
+    action: z.literal('plan_add'),
+    type: uuid,
+    plan: name,
+    price: z.number().positive().max(10000000),
+  }),
+  z.object({
+    action: z.literal('plan_update'),
+    id: uuid,
+    plan: name.optional(),
+    price: z.number().positive().max(10000000).optional(),
   }),
   z.object({
     action: z.literal('unit_add'),
@@ -149,7 +198,17 @@ const permissions: Record<string, Change['action'][]> = {
     'subscribe',
     'alert_ack',
   ],
-  revenue_manager: ['rate', 'markup', 'sync', 'delivery_retry', 'rule_add', 'rule_remove'],
+  revenue_manager: [
+    'rate',
+    'rates',
+    'plan_add',
+    'plan_update',
+    'markup',
+    'sync',
+    'delivery_retry',
+    'rule_add',
+    'rule_remove',
+  ],
   housekeeping: ['clean'],
 }
 export const canChange = (role: string, action: Change['action']) =>
@@ -256,6 +315,8 @@ export const workspace = z.object({
       direction: z.string(),
       code: z.number().nullable(),
       ms: z.number().nullable(),
+      path: z.string().nullish(),
+      task: z.string().nullish(),
       stamp: z.iso.datetime(),
     }),
   ),

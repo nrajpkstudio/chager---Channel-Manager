@@ -8,6 +8,7 @@ import { pool } from '../../packages/db'
 import { log, reason } from '../../packages/log'
 import { audit } from '../../packages/audit'
 import { authorized, deny, local, login } from './auth'
+import { channels } from './channex'
 import { connect } from './connect'
 import { history, noteRead } from './history'
 import { hooks } from './hooks'
@@ -90,6 +91,7 @@ export function buildApi() {
   app.register(hooks)
   app.register(login)
   app.register(connect)
+  app.register(channels)
   app.register(history)
   app.register(team)
   app.register(signup)

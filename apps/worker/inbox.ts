@@ -1,14 +1,22 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { adapters, RemoteError, type Adapter, type Reservation } from '../../packages/adapters'
+import {
+  adapters,
+  channex as platform,
+  RemoteError,
+  type Adapter,
+  type Channex,
+  type Reservation,
+} from '../../packages/adapters'
 import { backoff, record } from '../../packages/adapters/http'
 import {
   assign,
   availability,
   enqueue,
-  enqueueYear,
+  horizon,
   localToday,
   overbook,
+  publishAll,
   shift,
   tombstone,
   type Booking,
@@ -16,6 +24,7 @@ import {
 import { settle } from '../../packages/ari-engine/outbox'
 import { alert, audit, resolveAlert } from '../../packages/audit'
 import { tenant, type Tx } from '../../packages/db'
+import { log, reason as why } from '../../packages/log'
 import { decrypt, type Envelope } from '../../packages/security'
 import { logCalls } from './calls'
 type Providers = Record<string, Adapter | undefined>
@@ -99,7 +108,7 @@ async function ingest(tx: Tx, r: Reservation, provider: string) {
     return true
   }
   const [mapping] = await tx.rows<{ type: string; plan: string }>(
-    `select m.unit_type_id type,m.rate_plan_id plan from channel_mappings m join channel_connections c on c.id=m.channel_connection_id where c.provider_code=$1 and c.channel_code=$2 and m.external_property_id=$3 and m.external_room_id=$4 and ($5::text is null or m.external_rate_id=$5) order by m.sync_enabled desc,m.created_at limit 1`,
+    `select m.unit_type_id type,m.rate_plan_id plan from channel_mappings m join channel_connections c on c.id=m.channel_connection_id where c.provider_code=$1 and (c.channel_code=$2 or $1='channex') and m.external_property_id=$3 and m.external_room_id=$4 and ($5::text is null or m.external_rate_id=$5) order by m.sync_enabled desc,m.created_at limit 1`,
     [provider, r.channelCode, r.externalPropertyId, r.externalRoomId, r.externalRateId],
   )
   if (!mapping) throw new Rejected('No matching room')
@@ -175,10 +184,35 @@ const guestMessage = z.object({
   body: z.string(),
   attachment: z.url({ protocol: /^https$/ }).optional(),
 })
-async function receiveMessage(tx: Tx, raw: unknown) {
-  const m = guestMessage.parse(raw)
+const channexMessage = z.object({
+  id: z.string(),
+  message: z.string().nullish(),
+  sender: z.string(),
+  booking_id: z.string().nullish(),
+  message_thread_id: z.string(),
+  attachments: z.array(z.unknown()).nullish(),
+})
+/** Channex reports every message of a thread, including our own replies, and does not name the channel. */
+function translate(raw: unknown) {
+  const m = channexMessage.parse(raw)
+  if (m.sender !== 'guest') return null
+  if (!m.booking_id) throw new Rejected('A guest wrote before booking, so answer on the channel itself')
+  const files = (m.attachments ?? []).filter((a) => guestMessage.shape.attachment.safeParse(a).success)
+  return {
+    thread: m.message_thread_id,
+    id: m.id,
+    external: m.booking_id,
+    channel: null,
+    body: m.message || 'Sent an attachment',
+    attachment: files[0] as string | undefined,
+  }
+}
+/** Returns false for a message that needs no action. */
+async function receiveMessage(tx: Tx, provider: string, raw: unknown) {
+  const m = provider === 'channex' ? translate(raw) : guestMessage.parse(raw)
+  if (!m) return false
   const [booking] = await tx.rows<{ id: string }>(
-    'select id from reservations where channel_code=$1 and external_reservation_id=$2',
+    `select id from reservations where external_reservation_id=$2 and (channel_code=$1 or ($1::text is null and channel_code<>'Direct'))`,
     [m.channel, m.external],
   )
   if (!booking) throw new Early('No booking for this message yet')
@@ -186,10 +220,92 @@ async function receiveMessage(tx: Tx, raw: unknown) {
     "insert into messages(reservation_id,thread_id,message_id,body,sender,status,attachment) values($1,$2,$3,$4,'guest','unread',$5) on conflict do nothing",
     [booking.id, m.thread, m.id, m.body, m.attachment],
   )
+  return true
 }
+const facts = z.object({
+  channel_name: z.string().optional(),
+  channel: z.string().optional(),
+  title: z.string().optional(),
+})
+/** Things only a person can put right, in words that say what to do. */
+const notices: Record<string, { kind: string; high: boolean; say: (channel: string) => string }> = {
+  booking_unmapped_room: {
+    kind: 'room_unmatched',
+    high: true,
+    say: (c) =>
+      `${c} sent a booking for a room that is not matched. Match it under Channels, then check that the stay is in the calendar.`,
+  },
+  booking_unmapped_rate: {
+    kind: 'rate_unmatched',
+    high: false,
+    say: (c) => `${c} sent a booking at a rate that is not matched. Match it under Channels.`,
+  },
+  sync_error: {
+    kind: 'channel_error',
+    high: true,
+    say: (c) => `${c} did not accept an update. Open it under Channels to see why.`,
+  },
+  rate_error: {
+    kind: 'channel_error',
+    high: true,
+    say: (c) => `${c} did not accept a price. Open it under Channels to see why.`,
+  },
+  disconnect_channel: {
+    kind: 'channel_disconnected',
+    high: true,
+    say: (c) =>
+      `${c} is disconnected and no longer gets your prices or rooms. Reconnect it under Channels.`,
+  },
+  disconnect_listing: {
+    kind: 'channel_disconnected',
+    high: true,
+    say: (c) => `${c} disconnected one of your listings. Check it under Channels.`,
+  },
+  channel_removal_warning: {
+    kind: 'channel_disconnected',
+    high: true,
+    say: (c) =>
+      `${c} will be removed soon because it is switched off. Turn it on under Channels to keep it.`,
+  },
+  property_removal_warning: {
+    kind: 'channel_disconnected',
+    high: true,
+    say: () =>
+      'A property without channels will be removed from the channel service soon. Connect one to keep it.',
+  },
+  reservation_request: {
+    kind: 'channel_request',
+    high: true,
+    say: () => 'A guest asked to book on Airbnb. Accept or decline it there.',
+  },
+  alteration_request: {
+    kind: 'channel_request',
+    high: true,
+    say: () => 'A guest asked to change a stay on Airbnb. Accept or decline it there.',
+  },
+  inquiry: {
+    kind: 'channel_request',
+    high: false,
+    say: () => 'A guest sent a question on Airbnb before booking. Answer it there.',
+  },
+}
+async function inform(tx: Tx, event: Event) {
+  const notice = notices[event.event_type]
+  if (!notice) return false
+  const about = facts.safeParse(event.payload.payload).data
+  const channel = about?.channel_name ?? about?.title ?? about?.channel ?? 'A channel'
+  const subject = [event.payload.property_id ?? event.provider_code, channel].join(':')
+  await alert(tx, notice.high ? 'high' : 'normal', notice.kind, subject, notice.say(channel))
+  return true
+}
+const isBooking = (e: Event) =>
+  e.provider_code === 'channex'
+    ? ['booking', 'booking_new', 'booking_modification', 'booking_cancellation'].includes(e.event_type)
+    : e.event_type !== 'message'
 /** Asks the provider for the full booking an event refers to, using that property's own connection. */
 async function fetchBookings(org: string, event: Event, provider: Adapter) {
-  if (event.provider_code === 'mock') return provider.parseWebhook({}, event.payload.payload)
+  if (event.provider_code === 'mock')
+    return { rooms: await provider.parseWebhook({}, event.payload.payload), confirm: undefined }
   const nested = z.object({ property_id: z.string() }).safeParse(event.payload.payload).data
   const property = event.payload.property_id ?? nested?.property_id
   const link = (await tenant(org, links)).find(
@@ -204,8 +320,18 @@ async function fetchBookings(org: string, event: Event, provider: Adapter) {
   if (value === undefined) throw error
   if (value.some((r) => r.externalPropertyId !== property))
     throw new Rejected('The booking belongs to another property')
-  return value
+  const confirm = async () => {
+    const { calls, error } = await record(async () => {
+      const credentials = await decrypt(link.encrypted_credentials, org + ':' + link.channel_code)
+      await provider.acknowledge?.(credentials, event.payload)
+    })
+    await tenant(org, (tx) => logCalls(tx, 'booking_confirmed', link.id, calls))
+    // The booking is safe here. The feed offers it again, and it is confirmed then.
+    if (error !== undefined) log('warn', 'booking_not_confirmed', { org, ...why(error) })
+  }
+  return { rooms: value, confirm }
 }
+const tries = 5
 /** Claims, fetches, then stores one event. No transaction is open while the provider is being asked. */
 export async function processInbox(org: string, providers: Providers = adapters) {
   const event = await tenant(org, async (tx) => {
@@ -217,25 +343,33 @@ export async function processInbox(org: string, providers: Providers = adapters)
     return next
   })
   if (!event) return false
+  let confirm: (() => Promise<void>) | undefined
   try {
     const provider = providers[event.provider_code]
     if (!provider) throw new Rejected('Unknown provider')
-    const bookings = event.event_type === 'message' ? null : await fetchBookings(org, event, provider)
+    const fetched = isBooking(event) ? await fetchBookings(org, event, provider) : null
     await tenant(org, async (tx) => {
       let note: string | null = null
-      if (bookings) {
-        const applied = await ingestAll(tx, bookings, event.provider_code)
-        if (bookings.length && !applied) note = 'stale_revision'
-      } else await receiveMessage(tx, event.payload.payload)
+      if (fetched) {
+        const applied = await ingestAll(tx, fetched.rooms, event.provider_code)
+        if (fetched.rooms.length && !applied) note = 'stale_revision'
+      } else {
+        const used =
+          event.event_type === 'message'
+            ? await receiveMessage(tx, event.provider_code, event.payload.payload)
+            : await inform(tx, event)
+        if (!used) note = 'not_needed'
+      }
       await tx.rows(
         "update webhook_inbox set status='processed',processed_at=now(),error_message=$2 where id=$1",
         [event.id, note],
       )
       await settle(tx, 'worker')
     })
+    confirm = fetched?.confirm
   } catch (error) {
     await tenant(org, async (tx) => {
-      if (passing(error) && event.attempts < 4) {
+      if (passing(error) && event.attempts < tries - 1) {
         await tx.rows(
           "update webhook_inbox set status='received',attempts=attempts+1,retry_at=now()+$2::int*interval '1 millisecond' where id=$1",
           [event.id, backoff(event.attempts + 1, error)],
@@ -265,9 +399,59 @@ export async function processInbox(org: string, providers: Providers = adapters)
       )
     })
   }
+  // The booking is stored by now, so nothing that goes wrong here may send it round again.
+  await confirm?.().catch((e: unknown) => log('warn', 'booking_not_confirmed', { org, ...why(e) }))
   return true
 }
-const window = 365
+/**
+ * Collects bookings whose notice never arrived, for every workspace served here, and confirms again any that are
+ * stored but still open at Channex.
+ */
+export async function collect(orgs: string[], channex: Channex = platform, grace = 60) {
+  const open = await channex.feed()
+  if (!open.length) return 0
+  let found = 0
+  for (const org of orgs) {
+    const again = await tenant(org, async (tx) => {
+      const mine = await tx.rows<{ remote: string }>(
+        "select remote_id remote from channex_links where kind='property' and remote_id=any($1)",
+        [[...new Set(open.map((r) => r.property))]],
+      )
+      const stored: string[] = []
+      for (const r of open.filter((o) => mine.some((p) => p.remote === o.property))) {
+        const event = {
+          event: 'booking',
+          property_id: r.property,
+          payload: { revision_id: r.id, booking_id: r.booking, property_id: r.property },
+        }
+        // One that used up its tries ran into an outage, which is over now that the feed answers. Any other failure
+        // needs a person first.
+        const added = await tx.rows(
+          `insert into webhook_inbox(provider_code,event_type,external_event_id,headers,payload) values('channex','booking',$1,'{}',$2)
+           on conflict(organization_id,provider_code,external_event_id) do update set status='received',attempts=0,retry_at=now()
+           where webhook_inbox.status='failed' and webhook_inbox.attempts>=$3 returning id`,
+          ['revision:' + r.id, event, tries],
+        )
+        if (added.length) found++
+        else {
+          const [old] = await tx.rows(
+            `select id from webhook_inbox where provider_code='channex' and external_event_id=$1 and status='processed' and processed_at<now()-$2::int*interval '1 second'`,
+            // Long enough for the confirmation that follows saving to have arrived by itself.
+            ['revision:' + r.id, grace],
+          )
+          if (old) stored.push(r.id)
+        }
+      }
+      return stored
+    })
+    for (const revision_id of again)
+      await channex
+        .acknowledge({}, { payload: { revision_id } })
+        .catch((e: unknown) => log('warn', 'booking_not_confirmed', { org, ...why(e) }))
+  }
+  return found
+}
+const window = horizon - 1
 const shown = (r: { status: string; start: string; end: string }) => ({
   status: r.status === 'cancelled' ? 'cancelled' : 'confirmed',
   start: r.start,
@@ -407,8 +591,10 @@ export async function reconcile(org: string, providers: Providers = adapters) {
     let drift: Drift[] = [],
       open = 0
     if (pulled.value) {
-      const mine = pulled.value.bookings.filter((b) => b.channelCode === c.channel_code)
-      const stays = await compareStays(org, c, mine, from, until.now)
+      const mine = pulled.value.bookings?.filter((b) => b.channelCode === c.channel_code)
+      const stays = mine
+        ? await compareStays(org, c, mine, from, until.now)
+        : { drift: [], unresolved: 0 }
       // Compared after repairs, so a booking that was just added is not also reported as an inventory error.
       drift = [...stays.drift, ...(await compareInventory(org, c, pulled.value.inventory ?? []))]
       open = stays.unresolved
@@ -438,7 +624,7 @@ export async function reconcile(org: string, providers: Providers = adapters) {
           'A channel and this calendar disagree about a stay. Check it with the channel before changing anything.',
         )
       else await resolveAlert(tx, 'reservation_drift', id, 'worker')
-    await enqueueYear(tx, 'reconciliation')
+    await publishAll(tx, 'reconciliation')
   })
   return run
 }
@@ -472,8 +658,10 @@ export async function sendMessages(org: string, providers: Providers = adapters)
     )
     for (const l of lost) await fail(tx, l.id, l.booking)
     const [next] = await tx.rows<Outgoing>(
-      `select c.*,m.id message,m.reservation_id booking,m.thread_id,m.body,m.attachment,m.attempts from messages m join reservations r on r.id=m.reservation_id join channel_connections c on c.channel_code=r.channel_code
-       where m.status='queued' and c.status='active' and m.scheduled_at<=now() order by m.scheduled_at limit 1 for update of m skip locked`,
+      `select c.*,m.id message,m.reservation_id booking,m.thread_id,m.body,m.attachment,m.attempts from messages m join reservations r on r.id=m.reservation_id
+       cross join lateral (select * from channel_connections c where c.status='active' and (c.channel_code=r.channel_code or (c.provider_code='channex' and r.channel_code<>'Direct'))
+         order by (c.channel_code=r.channel_code) desc limit 1) c
+       where m.status='queued' and m.scheduled_at<=now() order by m.scheduled_at limit 1 for update of m skip locked`,
     )
     if (next)
       await tx.rows("update messages set status='sending',claimed_at=now() where id=$1", [next.message])

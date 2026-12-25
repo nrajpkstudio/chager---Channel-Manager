@@ -142,13 +142,34 @@ export const localToday = async (tx: Tx, type: string) =>
       [type],
     )
   ).today
-/** Republishes a year from each property's own today. */
-export const enqueueYear = (tx: Tx, reason: string) =>
+/** How many nights ahead are published, counted from today. */
+export const horizon = 500
+/** Republishes every night up to the horizon, from each property's own today. */
+export const publishAll = (
+  tx: Tx,
+  reason: string,
+  { property = null, plan = null }: { property?: string | null; plan?: string | null } = {},
+) =>
   tx.rows(
-    `insert into ari_outbox(unit_type_id,start_date,end_date,reason)
-     select t.id,d.today,d.today+364,$1 from unit_types t join properties p on p.id=t.property_id cross join organizations o
-     cross join lateral (select local_today(coalesce(p.timezone,o.timezone)) today) d`,
-    [reason],
+    `insert into ari_outbox(unit_type_id,rate_plan_id,start_date,end_date,reason)
+     select t.id,$4::uuid,d.today,d.today+$2::int-1,$1 from unit_types t join properties p on p.id=t.property_id cross join organizations o
+     cross join lateral (select local_today(coalesce(p.timezone,o.timezone)) today) d
+     where ($3::uuid is null or p.id=$3) and ($4::uuid is null or t.id=(select unit_type_id from rate_plans where id=$4))`,
+    [reason, horizon, property, plan],
+  )
+/** Queues a price or rule change for one rate plan and every plan whose price follows it. */
+export const enqueueRates = (
+  tx: Tx,
+  plan: string,
+  start: string,
+  end: string,
+  reason = 'rate_override',
+) =>
+  tx.rows(
+    `with recursive family as (select id,unit_type_id from rate_plans where id=$1
+       union select p.id,p.unit_type_id from rate_plans p join family f on p.parent_rate_plan_id=f.id)
+     insert into ari_outbox(unit_type_id,rate_plan_id,start_date,end_date,reason) select unit_type_id,id,$2,$3::date-1,$4 from family`,
+    [plan, start, end, reason],
   )
 export async function enqueue(
   tx: Tx,
@@ -162,6 +183,11 @@ export async function enqueue(
     'insert into ari_outbox(unit_type_id,rate_plan_id,start_date,end_date,reason) values($1,$2,$3,$4::date-1,$5)',
     [type, plan, start, end, reason],
   )
+}
+/** As enqueue, for a stay or block. A night that has just sold out does not wait its turn. */
+export async function enqueueSale(tx: Tx, type: string, start: string, end: string, reason: string) {
+  const full = (await availability(tx, type, start, end)).some((n) => n.available <= 0)
+  await enqueue(tx, type, start, end, full ? 'sold_out' : reason)
 }
 export interface Booking {
   type: string
@@ -332,7 +358,7 @@ export async function assign(tx: Tx, b: Booking) {
     try {
       const { id } = await write(tx, b, room.property_id, room.id, b.status)
       await tx.rows('release savepoint assignment')
-      await enqueue(tx, b.type, b.start, b.end, b.status)
+      await enqueueSale(tx, b.type, b.start, b.end, b.status)
       return { id, unit: room.id }
     } catch (e) {
       if ((e as { code?: string }).code !== '23P01') throw e

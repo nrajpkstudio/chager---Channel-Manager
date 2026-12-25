@@ -35,7 +35,13 @@ export function productionProblems(env: Env, service: 'api' | 'worker'): string[
       problems.push(
         name + ' points at the development default (set ALLOW_LOOPBACK_SERVICES=1 for a local proxy)',
       )
-  if (env.KMS_MODE !== 'aws') problems.push('KMS_MODE must be aws')
+  if (env.KMS_MODE !== 'aws' && env.KMS_MODE !== 'oci') problems.push('KMS_MODE must be aws or oci')
+  if (env.KMS_MODE === 'oci')
+    need(
+      'KMS_ENDPOINT',
+      (v) => URL.parse(v)?.protocol === 'https:',
+      'must be the https address of the vault',
+    )
   if (!env.KMS_KEY_ID) problems.push('KMS_KEY_ID is missing')
   if (service === 'api' && env.SIGN_UP) {
     need('SIGN_UP', (v) => v === 'open', 'must be open, or left out')
@@ -47,7 +53,10 @@ export function productionProblems(env: Env, service: 'api' | 'worker'): string[
     need('RESEND_API_KEY', () => true, '')
     need('MAIL_FROM', (v) => /^[^<>]+@[^<>]+$|<[^<>]+@[^<>]+>$/.test(v), 'must contain a sender address')
   }
-  if (service === 'api')
+  if (env.CHANNEX_API_KEY)
+    need('CHANNEX_URL', (v) => URL.parse(v)?.protocol === 'https:', 'must be an https address')
+  // The worker tells Channex where to send bookings.
+  if (service === 'api' || env.CHANNEX_API_KEY)
     need(
       'APP_ORIGIN',
       (v) => URL.parse(v)?.protocol === 'https:' && URL.parse(v)?.origin === v,

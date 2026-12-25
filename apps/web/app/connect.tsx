@@ -1,11 +1,24 @@
 import { useEffect, useState } from 'react'
 import { CheckCircle2, ArrowUpRight } from 'lucide-react'
-import { api, Badge, type Data } from './model'
+import { ConnectChannex } from './connect-channex'
+import { api, Badge, type Data, type Rooms } from './model'
 interface Review {
   name: string
   rooms: { name: string; matched?: string; photo?: string; count: number }[]
 }
-export function Connect({ data, done }: { data: Data; done: () => void }) {
+type Props = { data: Data; rooms?: Rooms; done: () => void }
+export function Connect(props: Props) {
+  const { data, rooms } = props
+  if (!['owner', 'admin'].includes(data.role)) return <p>Ask an owner or admin to connect a channel.</p>
+  if (!rooms) return <p>Loading…</p>
+  if (rooms.channex) return <ConnectChannex properties={rooms.properties} />
+  if (data.local) return <Simulator {...props} />
+  return (
+    <p>Channel connections are not switched on yet. Your calendar and direct bookings work as usual.</p>
+  )
+}
+/** The local demo's stand-in for real channels. */
+function Simulator({ data, done }: Props) {
   const [review, show] = useState<Review>(),
     [state, set] = useState(''),
     [loading, wait] = useState(false),
@@ -26,11 +39,7 @@ export function Connect({ data, done }: { data: Data; done: () => void }) {
   const units = Array.from(new Map(data.units.map((u) => [u.type, u])).values())
   return (
     <>
-      <p>
-        {data.local
-          ? 'Adds sample listings. Your real channel accounts are not contacted.'
-          : 'Authorize listing import and availability sync.'}
-      </p>
+      <p>Adds sample listings. Your real channel accounts are not contacted.</p>
       {!review ? (
         ['Airbnb', 'Booking.com'].map((n) => (
           <button

@@ -21,6 +21,7 @@ import {
 import { Calendar } from './calendar'
 import { Inbox } from './inbox'
 import { Connect } from './connect'
+import { BulkForm, PlanForm, RoomForm, RoomsPanel, type Editing } from './rates'
 import { TeamPanel } from './team'
 import { EntryLinks } from './entry-links'
 import {
@@ -32,6 +33,7 @@ import {
   diff,
   type Mode,
   type Data,
+  type Rooms,
   type Selection,
   type Stay,
 } from './model'
@@ -48,6 +50,9 @@ const titles = {
   detail: 'Reservation',
   search: 'Jump to…',
   property: 'Add property',
+  room: 'Room type',
+  plan: 'Rate',
+  rates: 'Change prices',
 }
 const initial = { unit: '', start: '', end: '' }
 export default function Page() {
@@ -57,6 +62,8 @@ export default function Page() {
     [range, choose] = useState<Selection>(initial),
     [stay, inspect] = useState<Stay>(),
     [channel, configure] = useState(''),
+    [rooms, arrange] = useState<Rooms>(),
+    [editing, edit] = useState<Editing>({ property: '' }),
     [query, search] = useState(''),
     [jump, jumpTo] = useState(''),
     [error, fail] = useState(''),
@@ -92,6 +99,14 @@ export default function Page() {
     events.onerror = () => status((s) => ({ ...s, stamp: '' }))
     return () => events.close()
   }, [ready])
+  const needsRooms = data !== undefined && (view >= 3 || mode === 'connect')
+  const mayPrice = ['owner', 'admin', 'revenue_manager'].includes(data?.role ?? '')
+  useEffect(() => {
+    if (needsRooms && mayPrice)
+      api<Rooms>('rooms')
+        .then(arrange)
+        .catch((e: Error) => fail(e.message))
+  }, [needsRooms, mayPrice, data])
   useEffect(() => {
     if (toast) {
       const t = setTimeout(() => notice(''), 3000)
@@ -243,7 +258,7 @@ export default function Page() {
     const fields = Object.fromEntries(new FormData(e.currentTarget))
     const action = mode === 'channel' ? 'markup' : mode === 'settings' ? 'tax' : mode
     const values: Record<string, unknown> = { ...fields, action }
-    for (const k of ['price', 'min', 'tax', 'fee', 'percent', 'adults', 'children'])
+    for (const k of ['price', 'min', 'tax', 'fee', 'percent', 'adults', 'children', 'rooms'])
       if (k in values) values[k] = Number(values[k])
     if (mode === 'rate') for (const k of ['cta', 'ctd', 'stop']) values[k] = !!fields[k]
     if (mode === 'channel') values.id = channel
@@ -363,15 +378,24 @@ export default function Page() {
               {syncText}
             </button>
           </div>
-          {view !== 1 && (
-            <button
-              className="primary"
-              onClick={() => (view === 4 ? open('connect') : view === 3 ? open('property') : newStay())}
-            >
-              <Plus />
-              {view === 4 ? 'Connect channel' : view === 3 ? 'Add property' : 'New booking'}
-            </button>
-          )}
+          <div className="flex">
+            {view === 3 && mayPrice && d.units.length > 0 && (
+              <button className="outline" onClick={() => open('rates')}>
+                Change prices
+              </button>
+            )}
+            {view !== 1 && (
+              <button
+                className="primary"
+                onClick={() =>
+                  view === 4 ? open('connect') : view === 3 ? open('property') : newStay()
+                }
+              >
+                <Plus />
+                {view === 4 ? 'Connect channel' : view === 3 ? 'Add property' : 'New booking'}
+              </button>
+            )}
+          </div>
         </div>
         {d.alerts.length > 0 && (
           <section className="panel notices" aria-label="Alerts">
@@ -440,7 +464,17 @@ export default function Page() {
             </div>
           </>
         )}
-        {view === 3 && (
+        {view === 3 && mayPrice && rooms && (
+          <RoomsPanel
+            data={d}
+            properties={rooms.properties}
+            edit={(form, target) => {
+              edit(target)
+              open(form)
+            }}
+          />
+        )}
+        {view === 3 && !mayPrice && (
           <div className="cards">
             {Array.from(new Set(d.units.map((u) => u.property))).map((n) => (
               <section key={n} className="panel">
@@ -643,6 +677,20 @@ export default function Page() {
                       ))}
                     </div>
                   )}
+                  {mode === 'block' && (
+                    <label key={range.unit}>
+                      Number of rooms
+                      <input
+                        name="rooms"
+                        type="number"
+                        min="1"
+                        max={d.units.filter((n) => n.type === u?.type).length || 1}
+                        defaultValue={1}
+                        required
+                      />
+                      <small>More than one also blocks other free {u?.room} units.</small>
+                    </label>
+                  )}
                   {mode === 'book' && (
                     <>
                       <label>
@@ -811,7 +859,11 @@ export default function Page() {
                 </button>
                 {d.logs.map((l, i) => (
                   <div key={i} className="list">
-                    {new Date(l.stamp).toLocaleTimeString()}
+                    <span>
+                      {new Date(l.stamp).toLocaleTimeString()}
+                      {l.path && <small>{l.path}</small>}
+                      {l.task && <small>Task {l.task}</small>}
+                    </span>
                     <span>
                       {l.code} · {l.ms} ms
                     </span>
@@ -822,6 +874,7 @@ export default function Page() {
             {mode === 'connect' && (
               <Connect
                 data={d}
+                rooms={rooms}
                 done={() => {
                   close()
                   void load()
@@ -844,9 +897,32 @@ export default function Page() {
                 </label>
                 <button className="primary">Save and sync</button>
                 <button type="button" className="outline" onClick={() => open('connect')}>
-                  Reconnect listings
+                  {channelData.provider === 'channex'
+                    ? 'Open channel connections'
+                    : 'Reconnect listings'}
                 </button>
               </form>
+            )}
+            {mode === 'room' && rooms && (
+              <RoomForm
+                properties={rooms.properties}
+                target={editing}
+                currency={d.org.default_currency}
+                save={save}
+                busy={busy}
+              />
+            )}
+            {mode === 'plan' && rooms && (
+              <PlanForm
+                properties={rooms.properties}
+                target={editing}
+                currency={d.org.default_currency}
+                save={save}
+                busy={busy}
+              />
+            )}
+            {mode === 'rates' && rooms && (
+              <BulkForm data={d} properties={rooms.properties} save={save} busy={busy} />
             )}
             {mode === 'property' && (
               <form onSubmit={submit}>

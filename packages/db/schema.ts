@@ -60,6 +60,11 @@ export const properties = pgTable('properties', {
   timezone: text(),
   tax_percentage: money(),
   tourism_fee: money(),
+  kind: text().default('hotel').notNull(),
+  email: text(),
+  phone: text(),
+  postal_code: text(),
+  region: text(),
 })
 export const types = pgTable('unit_types', {
   ...base(),
@@ -169,6 +174,20 @@ export const mappings = pgTable(
     sync_enabled: boolean().default(true),
   },
   (t) => [unique().on(t.channel_connection_id, t.unit_type_id, t.rate_plan_id)],
+)
+export const channexLinks = pgTable(
+  'channex_links',
+  {
+    organization_id: tenant(),
+    kind: text().notNull(),
+    local_id: uuid().notNull(),
+    remote_id: text().notNull(),
+    sent: text().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organization_id, t.kind, t.local_id] }),
+    unique().on(t.kind, t.remote_id),
+  ],
 )
 export const outbox = pgTable('ari_outbox', {
   ...base(),

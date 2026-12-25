@@ -13,6 +13,8 @@ export function middleware(request: NextRequest) {
     "font-src 'self'",
     "worker-src 'self'",
     "manifest-src 'self'",
+    // Where people sign in to their own channel accounts.
+    'frame-src https://app.channex.io https://staging.channex.io',
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",

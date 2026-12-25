@@ -591,6 +591,46 @@ main {
 .list > svg:last-child {
   color: var(--muted);
 }
+/* Signing in to a channel happens in here, and needs room. */
+.drawer:has(iframe) {
+  width: min(1180px, 100%);
+  display: flex;
+  flex-direction: column;
+}
+.drawer iframe {
+  flex: 1;
+  min-height: 480px;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.roomtype {
+  margin: 10px 0 18px;
+}
+.roomtype .list + .list {
+  padding: 11px 4px 11px 18px;
+}
+.roomtype .list > span {
+  flex: 1;
+}
+.roomtype > button:last-child {
+  color: var(--accent);
+  font-size: 13px;
+  padding: 11px 4px 11px 18px;
+}
+fieldset {
+  border: 0;
+  border-top: 1px solid var(--line);
+  padding: 4px 0 0;
+  margin: 18px 0;
+}
+legend {
+  width: 100%;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 0 8px 0 0;
+}
 .records {
   margin-top: 22px;
   padding: 0 16px;

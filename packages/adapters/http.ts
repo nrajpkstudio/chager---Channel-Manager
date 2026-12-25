@@ -7,6 +7,8 @@ export interface Call {
   path: string
   status: number | null
   ms: number
+  /** The provider's own references for the work it queued. */
+  tasks?: string[]
 }
 const calls = new AsyncLocalStorage<Call[]>()
 /** Runs work and returns every provider request it made, whether or not it succeeded. */
@@ -19,6 +21,11 @@ export async function record<T>(run: () => Promise<T>) {
   }
 }
 export const note = (call: Call) => void calls.getStore()?.push(call)
+/** Keeps the provider's references with the request that was just made. */
+export function refer(tasks: string[]) {
+  const last = calls.getStore()?.at(-1)
+  if (last) last.tasks = tasks
+}
 // Identifiers in paths can point at a guest thread or booking, so only the shape is kept.
 const shape = (url: string) => new URL(url).pathname.replace(/\/(?=[^/]*\d)[\w%.-]{8,}(?=\/|$)/g, '/:id')
 /** The only way out to a provider: never inside a transaction, always bounded, always recorded. */
@@ -46,8 +53,10 @@ export class RemoteError extends Error {
   constructor(
     public status: number,
     public retryAfter?: number,
+    /** The provider's own words about a refused request. */
+    public detail?: string,
   ) {
-    super('Channel responded ' + status)
+    super('Channel responded ' + status + (detail ? ': ' + detail : ''))
   }
   get retryable() {
     return this.status === 408 || this.status === 429 || this.status >= 500

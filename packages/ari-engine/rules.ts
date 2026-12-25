@@ -45,7 +45,7 @@ export function occurrences(rule: { rrule: string; start: string }, from: string
 const select = `select r.id,r.kind,r.name,r.rrule,r.start_date start,r.nights,r.unit_id unit,coalesce(p.unit_type_id,u.unit_type_id) type,r.rate_plan_id plan,r.price,r.min_stay min,r.materialized_until until
   from recurring_rules r left join rate_plans p on p.id=r.rate_plan_id left join units u on u.id=r.unit_id where r.active`
 /**
- * Turns a rule into ordinary overrides and blocks. Manual prices always win, an earlier rule keeps its nights,
+ * Turns a rule into ordinary overrides and blocks. Manual prices and restrictions always win, an earlier rule keeps its nights,
  * and days already written are never revisited, so staff edits survive.
  */
 async function materialize(tx: Tx, r: Rule) {
@@ -61,7 +61,9 @@ async function materialize(tx: Tx, r: Rule) {
     if (r.kind === 'season') {
       const written = await tx.rows(
         `insert into daily_rate_overrides(rate_plan_id,stay_date,price,min_stay,rule_id) select $1,d,$4,$5,$6 from generate_series($2::date,$3::date-1,interval '1 day') d
-         on conflict do nothing returning stay_date`,
+         on conflict(rate_plan_id,stay_date) do update set price=excluded.price,rule_id=excluded.rule_id,
+           min_stay=case when daily_rate_overrides.min_stay>1 then daily_rate_overrides.min_stay else least(excluded.min_stay,daily_rate_overrides.max_stay) end
+         where daily_rate_overrides.price is null returning stay_date`,
         [r.plan, start, end, r.price, r.min, r.id],
       )
       if (written.length) await enqueue(tx, r.type, start, end, 'season_rule')
@@ -127,9 +129,14 @@ export async function removeRule(tx: Tx, id: string) {
   const r = await tx.one<Rule>(select + ' and r.id=$1', [id])
   const today = await localToday(tx, r.type)
   await tx.rows('update recurring_rules set active=false where id=$1', [id])
+  // A night that staff closed or limited keeps that, and only loses the season's price.
   const nights = await tx.rows<{ day: string }>(
-    'delete from daily_rate_overrides where rule_id=$1 and stay_date>=$2 returning stay_date as day',
-    [id, today],
+    `with kept as (update daily_rate_overrides set price=null,rule_id=null,min_stay=case when min_stay=$3 then 1 else min_stay end,updated_at=now()
+       where rule_id=$1 and stay_date>=$2 and (stop_sell or closed_to_arrival or closed_to_departure or max_stay<365 or min_stay<>$3) returning stay_date),
+     gone as (delete from daily_rate_overrides where rule_id=$1 and stay_date>=$2
+       and not (stop_sell or closed_to_arrival or closed_to_departure or max_stay<365 or min_stay<>$3) returning stay_date)
+     select stay_date as day from kept union all select stay_date from gone`,
+    [id, today, r.min],
   )
   const blocks = await tx.rows<{ start: string; end: string }>(
     `update reservations set status='cancelled',updated_at=now() where rule_id=$1 and status='blocked' and lower(stay_range)>=$2 returning lower(stay_range) start,upper(stay_range) "end"`,

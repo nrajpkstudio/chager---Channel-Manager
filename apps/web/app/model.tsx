@@ -64,12 +64,39 @@ export type Data = {
     rooms: number
     markup: number
   }[]
-  logs: { code: number | null; ms: number | null; stamp: string; direction: string }[]
+  logs: {
+    code: number | null
+    ms: number | null
+    stamp: string
+    direction: string
+    path?: string | null
+    task?: string | null
+  }[]
   tasks: { unit: string; reason: string; due: string }[]
   alerts: { id: string; severity: string; kind: string; message: string; stamp: string }[]
   payments: boolean
   vapid?: string
 }
+export type Property = {
+  id: string
+  name: string
+  kind: string
+  connected: boolean
+  email: string | null
+  phone: string | null
+  address: string | null
+  city: string | null
+  region: string | null
+  postal_code: string | null
+  rooms: {
+    id: string
+    name: string
+    occupancy: number
+    units: number
+    plans: { id: string; name: string; price: number; main: boolean }[]
+  }[]
+}
+export type Rooms = { channex: boolean; properties: Property[] }
 export type Selection = { unit: string; start: string; end: string }
 export type Mode =
   | 'rate'
@@ -81,6 +108,9 @@ export type Mode =
   | 'settings'
   | 'logs'
   | 'connect'
+  | 'room'
+  | 'plan'
+  | 'rates'
   | 'search'
 export type Save = (input: Record<string, unknown>, close?: boolean) => Promise<boolean>
 export const plus = (day: string, n: number) =>

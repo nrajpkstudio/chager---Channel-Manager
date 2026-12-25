@@ -2,7 +2,15 @@ import { randomBytes, createHash } from 'node:crypto'
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { z } from 'zod'
 import { outbound } from '../../packages/adapters/http'
-import { assign, enqueue, localToday, overbook, shift, type Booking } from '../../packages/ari-engine'
+import {
+  assign,
+  enqueue,
+  horizon,
+  localToday,
+  overbook,
+  shift,
+  type Booking,
+} from '../../packages/ari-engine'
 import { audit } from '../../packages/audit'
 import { cache, peek, put, take } from '../../packages/cache'
 import type { Tx } from '../../packages/db'
@@ -264,7 +272,7 @@ export async function connect(app: FastifyInstance) {
               )
             await importStays(tx, held.name, type, r)
             const today = await localToday(tx, type)
-            await enqueue(tx, type, today, shift(today, 365), 'launch')
+            await enqueue(tx, type, today, shift(today, horizon), 'launch')
           }
           await audit(tx, {
             ...from,

@@ -11,6 +11,7 @@
     "ios": {
       "bundleIdentifier": "com.guestfrom.mobile",
       "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
         "NSFaceIDUsageDescription": "Unlock your saved Guestfrom session with Face ID."
       }
     },

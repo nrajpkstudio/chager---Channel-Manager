@@ -51,7 +51,7 @@ it.each(['api', 'worker'])('P01 the %s process exits 1 before opening anything',
   })
   expect(run.status).toBe(1)
   expect(run.stderr).toContain('Refusing to start: SESSION_KEY is missing')
-  expect(run.stderr).toContain('Refusing to start: KMS_MODE must be aws')
+  expect(run.stderr).toContain('Refusing to start: KMS_MODE must be aws or oci')
 })
 it('P01 production has no demo sign-in, mock hook or simulated channel', async () => {
   const f = await fixture(),
@@ -152,7 +152,9 @@ it('P02 every role sees only what it needs over HTTP', async () => {
       const res = await c.get(user, '/workspace')
       expect(res.statusCode, user).toBe(200)
       expect(res.body, user).not.toMatch(/secret@guest|15550001111|CREDENTIAL/)
-      return { body: res.body, data: api.workspace.output.parse(res.json()) }
+      // Random IDs can contain the amounts looked for below.
+      const body = res.body.replace(/[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}/g, 'id')
+      return { body, data: api.workspace.output.parse(res.json()) }
     }
     for (const user of ['owner', 'admin', 'desk']) {
       const { data } = await see(user)

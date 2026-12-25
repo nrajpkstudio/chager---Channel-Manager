@@ -86,7 +86,7 @@ export async function snapshot(tx: Tx, user: string, role: string) {
       )
     : []
   const channels = await tx.rows(
-    `select c.id,c.channel_code name,c.provider_code provider,c.status,count(m.id) filter(where m.sync_enabled)::int rooms,coalesce(avg(m.markup_percentage),0)::float markup
+    `select c.id,c.channel_code name,c.provider_code provider,c.status,count(distinct m.unit_type_id) filter(where m.sync_enabled)::int rooms,coalesce(avg(m.markup_percentage),0)::float markup
      from channel_connections c left join (channel_mappings m join unit_types t on t.id=m.unit_type_id and ($1::uuid[] is null or t.property_id=any($1))) on c.id=m.channel_connection_id
      where $2 or c.provider_code<>'mock' group by c.id having $1::uuid[] is null or count(m.id)>0 order by name`,
     [scope, !production()],
@@ -94,7 +94,7 @@ export async function snapshot(tx: Tx, user: string, role: string) {
   const logs = scope
     ? []
     : await tx.rows(
-        'select channel_connection_id channel,direction,http_status code,latency_ms ms,created_at stamp from sync_audit_logs order by created_at desc limit 20',
+        "select channel_connection_id channel,direction,path,http_status code,latency_ms ms,response_payload->'tasks'->>0 task,created_at stamp from sync_audit_logs order by created_at desc limit 20",
       )
   const health = await tx.one(
     `select count(*) filter(where a.status in ('pending','processing','queued'))::int pending,

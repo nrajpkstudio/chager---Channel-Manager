@@ -1,0 +1,25 @@
+[Unit]
+Description=Guestfrom API
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+User=guestfrom
+WorkingDirectory=/srv/guestfrom/current/apps/api
+EnvironmentFile=/srv/guestfrom/guestfrom.env
+Environment=NODE_ENV=production
+ExecStart=/opt/node24/bin/node --enable-source-maps dist/main.js
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+# Other sites share this machine, so Guestfrom gives way to them.
+MemoryMax=1G
+CPUWeight=50
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+
+[Install]
+WantedBy=multi-user.target

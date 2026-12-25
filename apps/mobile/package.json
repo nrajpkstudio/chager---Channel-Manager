@@ -10,10 +10,10 @@
     "test": "jest --runInBand"
   },
   "dependencies": {
-    "@guestfrom/shared": "workspace:*",
     "@expo/metro-runtime": "~55.0.12",
     "@expo/vector-icons": "^15.0.2",
     "@gorhom/bottom-sheet": "^5.2.14",
+    "@guestfrom/shared": "workspace:*",
     "expo": "~55.0.32",
     "expo-constants": "~55.0.17",
     "expo-dev-client": "~55.0.41",
@@ -38,6 +38,7 @@
   },
   "devDependencies": {
     "@babel/core": "^7.28.0",
+    "@babel/plugin-transform-react-jsx": "^7.29.17",
     "@testing-library/react-native": "^13.3.0",
     "@types/jest": "^29.5.14",
     "@types/react": "~19.2.2",

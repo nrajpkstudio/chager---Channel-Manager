@@ -5,7 +5,11 @@ import {
   shift,
   days,
   enqueue,
-  enqueueYear,
+  enqueueRates,
+  enqueueSale,
+  horizon,
+  localToday,
+  publishAll,
   quote,
   type Problem,
 } from '../../packages/ari-engine'
@@ -51,7 +55,14 @@ async function state(tx: Tx, a: Change, target: string | null) {
     case 'unit_type_update':
       return read('select name,max_occupancy,base_occupancy from unit_types where id=$1')
     case 'property_settings':
-      return read('select name,timezone,tax_percentage,tourism_fee from properties where id=$1')
+      return read(
+        'select name,timezone,tax_percentage,tourism_fee,kind,address,city,region,postal_code from properties where id=$1',
+      )
+    case 'unit_type_add':
+      return target ? read('select name,max_occupancy from unit_types where id=$1') : undefined
+    case 'plan_add':
+    case 'plan_update':
+      return target ? read('select name,base_price from rate_plans where id=$1') : undefined
     case 'tax':
       return read('select tax_percentage,tourism_fee from organizations', [])
     case 'markup':
@@ -86,7 +97,7 @@ export async function mutate(tx: Tx, user: string, role: string, raw: unknown, o
   const a = changeSchema.parse(raw)
   if (!canChange(role, a.action)) throw deny('Insufficient access', 403)
   const target = 'id' in a ? a.id : 'unit' in a && a.action !== 'property' ? a.unit : null
-  const creates = ['book', 'block', 'rule_add'].includes(a.action)
+  const creates = ['book', 'block', 'rule_add', 'unit_type_add', 'plan_add'].includes(a.action)
   const before = await state(tx, a, creates ? null : target)
   const created = await apply(tx, user, role, a)
   await audit(tx, {
@@ -96,7 +107,14 @@ export async function mutate(tx: Tx, user: string, role: string, raw: unknown, o
     target: created ?? target,
     before,
     after: await state(tx, a, created ?? target),
-    detail: 'override' in a && a.override ? { override: true } : undefined,
+    detail:
+      a.action === 'rates'
+        ? { lines: a.lines }
+        : a.action === 'block' && a.rooms
+          ? { rooms: a.rooms }
+          : 'override' in a && a.override
+            ? { override: true }
+            : undefined,
   })
   return { ok: true as const }
 }
@@ -149,15 +167,70 @@ async function apply(tx: Tx, user: string, role: string, a: Change): Promise<str
       )
       const keep = <T>(next: T | undefined, now: T) => (next === undefined ? now : next)
       await tx.rows(
-        'update properties set name=$2,timezone=$3,tax_percentage=$4,tourism_fee=$5 where id=$1',
+        `update properties set name=$2,timezone=$3,tax_percentage=$4,tourism_fee=$5,kind=coalesce($6,kind),email=coalesce($7,email),
+         phone=coalesce($8,phone),address=coalesce($9,address),city=coalesce($10,city),region=coalesce($11,region),postal_code=coalesce($12,postal_code) where id=$1`,
         [
           a.id,
           a.property ?? old.name,
           keep(a.timezone, old.timezone),
           keep<number | string | null>(a.tax, old.tax),
           keep<number | string | null>(a.fee, old.fee),
+          a.kind,
+          a.email,
+          a.phone,
+          a.address,
+          a.city,
+          a.region,
+          a.postal_code,
         ],
       )
+      return
+    }
+    case 'unit_type_add': {
+      await requireBilling(tx)
+      const type = await tx.one<{ id: string }>(
+        `insert into unit_types(property_id,name,max_occupancy,base_occupancy) select id,$2,$3,$3 from properties
+         where id=$1 and not exists(select from unit_types where property_id=$1 and lower(name)=lower($2)) returning id`,
+        [a.property, a.room, a.max_occupancy],
+      )
+      await tx.rows(
+        "insert into rate_plans(unit_type_id,name,base_price,is_default) values($1,'Flexible',$2,true)",
+        [type.id, a.price],
+      )
+      const added = await tx.rows(
+        'insert into units(unit_type_id,unit_number) select $1,unnest($2::text[]) on conflict do nothing returning id',
+        [type.id, a.units],
+      )
+      if (added.length !== a.units.length) throw deny('Give every unit its own number', 409)
+      return type.id
+    }
+    case 'plan_add': {
+      const [plan] = await tx.rows<{ id: string }>(
+        `insert into rate_plans(unit_type_id,name,base_price) select id,$2,$3 from unit_types where id=$1
+         and not exists(select from rate_plans where unit_type_id=$1 and lower(name)=lower($2)) returning id`,
+        [a.type, a.plan, a.price],
+      )
+      if (!plan) throw deny('This room type already has a rate with this name', 409)
+      return plan.id
+    }
+    case 'plan_update': {
+      const plan = await tx.one<{ type: string; name: string }>(
+        'select unit_type_id type,name from rate_plans where id=$1 for update',
+        [a.id],
+      )
+      const [twin] = await tx.rows(
+        'select id from rate_plans where unit_type_id=$1 and id<>$2 and lower(name)=lower($3)',
+        [plan.type, a.id, a.plan ?? plan.name],
+      )
+      if (twin) throw deny('This room type already has a rate with this name', 409)
+      await tx.rows(
+        'update rate_plans set name=coalesce($2,name),base_price=coalesce($3,base_price) where id=$1',
+        [a.id, a.plan, a.price],
+      )
+      if (a.price !== undefined) {
+        const today = await localToday(tx, plan.type)
+        await enqueueRates(tx, a.id, today, shift(today, horizon))
+      }
       return
     }
     case 'unit_add': {
@@ -205,14 +278,14 @@ async function apply(tx: Tx, user: string, role: string, a: Change): Promise<str
       return
     case 'sync':
       // Failures stay visible until a newer delivery to the same destination actually succeeds.
-      await enqueueYear(tx, 'manual_sync')
+      await publishAll(tx, 'manual_sync')
       return
     case 'markup':
       await tx.rows('update channel_mappings set markup_percentage=$1 where channel_connection_id=$2', [
         a.percent,
         a.id,
       ])
-      await enqueueYear(tx, 'markup')
+      await publishAll(tx, 'markup')
       return
     case 'rate': {
       days(a.start, a.end)
@@ -222,7 +295,25 @@ async function apply(tx: Tx, user: string, role: string, a: Change): Promise<str
  on conflict(rate_plan_id,stay_date) do update set price=excluded.price,min_stay=excluded.min_stay,max_stay=greatest(daily_rate_overrides.max_stay,excluded.min_stay),closed_to_arrival=excluded.closed_to_arrival,closed_to_departure=excluded.closed_to_departure,stop_sell=excluded.stop_sell,rule_id=null,updated_at=now()`,
         [u.plan, a.start, a.end, a.price, a.min, a.cta, a.ctd, a.stop],
       )
-      await enqueue(tx, u.type, a.start, a.end, 'rate_override')
+      await enqueueRates(tx, u.plan, a.start, a.end)
+      return
+    }
+    case 'rates': {
+      for (const l of a.lines) {
+        days(l.start, l.end)
+        await tx.one('select id from rate_plans where id=$1', [l.plan])
+        // A longest stay can never be shorter than the shortest one, so whichever was not asked for gives way.
+        await tx.rows(
+          `insert into daily_rate_overrides(rate_plan_id,stay_date,price,min_stay,max_stay,closed_to_arrival,closed_to_departure,stop_sell)
+           select $1,d,$4,coalesce($5,1),coalesce($6,365),coalesce($7,false),coalesce($8,false),coalesce($9,false) from generate_series($2::date,$3::date-1,interval '1 day') d
+           on conflict(rate_plan_id,stay_date) do update set price=coalesce($4,daily_rate_overrides.price),
+             min_stay=coalesce($5,least(daily_rate_overrides.min_stay,coalesce($6,365))),max_stay=coalesce($6,greatest(daily_rate_overrides.max_stay,coalesce($5,1))),
+             closed_to_arrival=coalesce($7,daily_rate_overrides.closed_to_arrival),closed_to_departure=coalesce($8,daily_rate_overrides.closed_to_departure),
+             stop_sell=coalesce($9,daily_rate_overrides.stop_sell),rule_id=case when $4::numeric is null then daily_rate_overrides.rule_id end,updated_at=now()`,
+          [l.plan, l.start, l.end, l.price, l.min, l.max, l.cta, l.ctd, l.stop],
+        )
+        await enqueueRates(tx, l.plan, l.start, l.end)
+      }
       return
     }
     case 'book': {
@@ -249,19 +340,23 @@ async function apply(tx: Tx, user: string, role: string, a: Change): Promise<str
     }
     case 'block': {
       const u = await room(tx, a.unit)
-      const booked = await assign(tx, {
-        ...u,
-        unit: a.unit,
-        start: a.start,
-        end: a.end,
-        guest: 'Blocked',
-        amount: 0,
-        channel: 'Direct',
-        currency: u.currency,
-        status: 'blocked',
-      })
-      if (!booked) throw deny(messages.occupied, 409)
-      return booked.id
+      const block = (unit?: string) =>
+        assign(tx, {
+          ...u,
+          unit,
+          start: a.start,
+          end: a.end,
+          guest: 'Blocked',
+          amount: 0,
+          channel: 'Direct',
+          currency: u.currency,
+          status: 'blocked',
+        })
+      const first = await block(a.unit)
+      if (!first) throw deny(messages.occupied, 409)
+      for (let n = 1; n < (a.rooms ?? 1); n++)
+        if (!(await block())) throw deny(`Only ${n} of these rooms are free on all these nights`, 409)
+      return first.id
     }
     case 'unblock': {
       // Only release the selected night, preserving both sides of a longer block.
@@ -328,7 +423,7 @@ async function apply(tx: Tx, user: string, role: string, a: Change): Promise<str
         'update reservations set stay_range=daterange(lower(stay_range),$2),total_amount=total_amount+$3,updated_at=now() where id=$1',
         [a.id, a.end, blocked ? 0 : q.total],
       )
-      await enqueue(tx, b.type, b.start, a.end, 'extend')
+      await enqueueSale(tx, b.type, b.start, a.end, 'extend')
       return
     }
     case 'move': {
@@ -360,7 +455,8 @@ async function apply(tx: Tx, user: string, role: string, a: Change): Promise<str
         [a.id, a.unit, u.type, u.plan, property],
       )
       await resolveAlert(tx, 'overbooked', a.id, user)
-      for (const type of new Set([b.type, u.type])) await enqueue(tx, type, b.start, b.end, 'room_move')
+      for (const type of new Set([b.type, u.type]))
+        await enqueueSale(tx, type, b.start, b.end, 'room_move')
       return
     }
     case 'no_show': {
@@ -458,8 +554,8 @@ const room = (tx: Tx, unit: string) =>
   )
 async function capacityChanged(tx: Tx, type: string, reason: string) {
   await tx.rows(
-    `insert into ari_outbox(unit_type_id,start_date,end_date,reason) select t.id,d.today,d.today+364,$2 from unit_types t join properties p on p.id=t.property_id cross join organizations o
+    `insert into ari_outbox(unit_type_id,start_date,end_date,reason) select t.id,d.today,d.today+$3::int-1,$2 from unit_types t join properties p on p.id=t.property_id cross join organizations o
      cross join lateral (select local_today(coalesce(p.timezone,o.timezone)) today) d where t.id=$1`,
-    [type, reason],
+    [type, reason, horizon],
   )
 }

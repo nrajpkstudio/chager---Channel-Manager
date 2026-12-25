@@ -6,13 +6,13 @@ import { fixture } from './fixture'
 import { link, receive, saved, stay } from './channel'
 import { tenant } from '../packages/db'
 import { cache } from '../packages/cache'
-import { sign } from '../packages/security'
+import { hookKey, hookToken, sign } from '../packages/security'
 import { Channex, MockOTA, normalize } from '../packages/adapters'
 import { backoff, RemoteError, retryAfter } from '../packages/adapters/http'
-import { assign, enqueue } from '../packages/ari-engine'
+import { assign, enqueue, shift } from '../packages/ari-engine'
 import { mutate } from '../apps/api/operations'
 import { remap, type Listing } from '../apps/api/connect'
-import { hookKey, hookToken, verifyHook } from '../apps/api/hooks'
+import { verifyHook } from '../apps/api/hooks'
 import { claim, dispatch } from '../apps/worker/sync'
 import { reconcile, sendMessages } from '../apps/worker/inbox'
 
@@ -177,7 +177,9 @@ it('P34 P29 logs every HTTP call of a push with its own status, latency, attempt
   try {
     const channex = new Channex(await server.listen({ port: 0, host: '127.0.0.1' }))
     await link(f, 'Airbnb', 'channex')
-    const b = await batch(f.org, f.type)
+    // Channex keeps 500 nights, so these have to be near.
+    const near = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10)
+    const b = await batch(f.org, f.type, near, shift(near, 2))
     await expect(dispatch(f.org, b, { channex }, { last: false, attempt: 0 })).rejects.toMatchObject({
       status: 429,
       retryAfter: 9000,
@@ -267,6 +269,9 @@ it('P25 accepts only a fresh signature over the time and body, or the Channex to
   expect(ok({ 'x-signature': sign(hookKey(org, 'channex'), raw) })).toBe(false)
   const token = { 'x-channex-token': hookToken(org, 'channex') }
   expect(ok(token)).toBe(true)
+  // Channex retries for a day, so its token stays good that long, but never for a time still to come.
+  expect(ok(token, raw.replace('2031-01-01T00:01', '2030-12-31T00:01'))).toBe(true)
+  expect(ok(token, raw.replace('2031-01-01T00:01', '2030-12-30T00:01'))).toBe(false)
   expect(ok(token, raw.replace('00:01', '00:09'))).toBe(false)
   expect(ok(token, '{"event":"booking"}')).toBe(false)
   expect(ok({ 'x-channex-token': hookToken(randomUUID(), 'channex') })).toBe(false)
