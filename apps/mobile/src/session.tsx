@@ -167,8 +167,8 @@ export function LoginScreen() {
           />
         )}
         <TextInput
-          accessibilityLabel="User ID"
-          placeholder="User ID"
+          accessibilityLabel="Email or user name"
+          placeholder="Email or user name"
           autoCapitalize="none"
           autoCorrect={false}
           autoComplete="username"
@@ -214,14 +214,6 @@ export function LoginScreen() {
           disabled={busy || !user.trim() || !password || !/^\d{6}$/.test(code)}
           onPress={() => void enter({ user: user.trim(), password, code })}
         />
-        {__DEV__ && (
-          <Button
-            quiet
-            disabled={busy}
-            label="Open local demo"
-            onPress={() => void enter({ demo: true })}
-          />
-        )}
       </ScrollView>
     </KeyboardAvoidingView>
   )

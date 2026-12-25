@@ -715,6 +715,26 @@ input[type='checkbox'] {
   margin-bottom: 16px;
   background: url(/mark.svg) center/cover;
 }
+.login svg {
+  width: 176px;
+  height: 176px;
+  margin: auto;
+}
+.login a {
+  color: var(--accent);
+}
+.login code {
+  display: block;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+.team {
+  margin: 28px 0;
+}
+.team .list > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .toast {
   position: fixed;
   bottom: 22px;

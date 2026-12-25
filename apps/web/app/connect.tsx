@@ -28,7 +28,7 @@ export function Connect({ data, done }: { data: Data; done: () => void }) {
     <>
       <p>
         {data.local
-          ? 'Local OAuth simulator · no external accounts will be changed.'
+          ? 'Adds sample listings. Your real channel accounts are not contacted.'
           : 'Authorize listing import and availability sync.'}
       </p>
       {!review ? (

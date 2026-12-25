@@ -35,6 +35,11 @@ export function productionProblems(env: Env, service: 'api' | 'worker'): string[
       )
   if (env.KMS_MODE !== 'aws') problems.push('KMS_MODE must be aws')
   if (!env.KMS_KEY_ID) problems.push('KMS_KEY_ID is missing')
+  // Half a setup would silently send nothing.
+  if (service === 'api' && (env.RESEND_API_KEY || env.MAIL_FROM)) {
+    need('RESEND_API_KEY', () => true, '')
+    need('MAIL_FROM', (v) => /^[^<>]+@[^<>]+$|<[^<>]+@[^<>]+>$/.test(v), 'must contain a sender address')
+  }
   if (service === 'api')
     need(
       'APP_ORIGIN',

@@ -8,10 +8,9 @@ const key = 'guestfrom.expoPush'
 export async function enablePush(token: string) {
   const platform = Platform.OS
   if (!Device.isDevice || isRunningInExpoGo() || (platform !== 'ios' && platform !== 'android'))
-    throw Error('Use a development or release build on a physical phone for push notifications.')
+    throw Error('Push alerts need the installed app on a physical phone.')
   const projectId = Constants.easConfig?.projectId ?? Constants.expoConfig?.extra?.eas?.projectId
-  if (typeof projectId !== 'string' || !projectId)
-    throw Error('Link the app to an EAS project to enable notifications.')
+  if (typeof projectId !== 'string' || !projectId) throw Error('Push alerts are not set up yet.')
   const notifications = await import('expo-notifications')
   if (platform === 'android')
     await notifications.setNotificationChannelAsync('default', {

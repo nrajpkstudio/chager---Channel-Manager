@@ -160,7 +160,6 @@ export const credentials = z.object({
   password: z.string().max(512),
   code: z.string().length(6),
 })
-export const mobileLogin = z.union([credentials, z.strictObject({ demo: z.literal(true) })])
 export const mobileSession = z.object({ token: z.string().min(1), expires: z.number().int() })
 export const pushRegistration = z.object({
   token: z
@@ -270,12 +269,12 @@ export type Unit = Workspace['units'][number]
 export type Stay = Workspace['bookings'][number]
 export type Rate = Workspace['rates'][number]
 export type Message = Workspace['messages'][number]
-export type Login = z.infer<typeof mobileLogin>
+export type Login = z.infer<typeof credentials>
 export type Session = z.infer<typeof mobileSession>
 export type PushRegistration = z.infer<typeof pushRegistration>
 const ok = z.object({ ok: z.literal(true) })
 export const api = {
-  login: { path: '/mobile/login', input: mobileLogin, output: mobileSession },
+  login: { path: '/mobile/login', input: credentials, output: mobileSession },
   workspace: { path: '/workspace', output: workspace },
   change: { path: '/change', input: changeSchema, output: ok },
   push: { path: '/mobile/push-token', input: pushRegistration, output: ok },

@@ -1,0 +1,6 @@
+{
+  "name": "@guestfrom/mail",
+  "private": true,
+  "type": "module",
+  "exports": "./index.ts"
+}

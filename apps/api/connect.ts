@@ -127,7 +127,7 @@ export async function connect(app: FastifyInstance) {
     if (local())
       return page(
         reply,
-        `<body style="font:16px system-ui;margin:12%;color:#182332"><small>Guestfrom · LOCAL OAUTH SIMULATOR</small><h1>Connect ${name}</h1><p>Import sample listings and reservations into your development workspace.</p><form method="POST" action="/api/oauth/approve?state=${state}"><button style="background:#163f38;color:white;padding:14px;border:0;border-radius:10px">Allow access</button></form></body>`,
+        `<body style="font:16px system-ui;margin:12%;color:#182332"><small>Guestfrom</small><h1>Connect ${name}</h1><p>This adds sample listings and reservations. Your ${name} account is not contacted.</p><form method="POST" action="/api/oauth/approve?state=${state}"><button style="background:#163f38;color:white;padding:14px;border:0;border-radius:10px">Allow access</button></form></body>`,
       )
     const url = new URL(z.url({ protocol: /^https$/ }).parse(process.env.OAUTH_AUTHORIZE_URL))
     url.search = new URLSearchParams({
@@ -195,7 +195,7 @@ export async function connect(app: FastifyInstance) {
         },
         8000,
       )
-      if (!res.ok) throw deny('OAuth exchange failed', 409)
+      if (!res.ok) throw deny('The channel did not accept the connection. Try again.', 409)
       access = z.object({ access_token: z.string() }).parse(await res.json()).access_token
       const response = await outbound(
         z.url({ protocol: /^https$/ }).parse(process.env.OAUTH_LISTINGS_URL),

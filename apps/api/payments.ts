@@ -11,7 +11,7 @@ import { toMinor } from './stripe'
 type Due = { org: string; reservation: string; balance: string; currency: string; version: number }
 export async function createCheckout(due: Due) {
   if (!process.env.STRIPE_SECRET_KEY || !process.env.APP_ORIGIN)
-    throw deny('Configure Stripe and APP_ORIGIN first', 409)
+    throw deny('Online payments are not set up yet', 409)
   assertNoTransaction()
   const origin = z.url({ protocol: /^https$/ }).parse(process.env.APP_ORIGIN)
   const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, { timeout: 10000, maxNetworkRetries: 1 })

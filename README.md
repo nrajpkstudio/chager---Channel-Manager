@@ -16,7 +16,7 @@ The web app listens on loopback port 3000 and proxies `/api` to Fastify on port 
 
 - Set `DATABASE_URL` to the local `channel_manager` database on port 5432 as `saas_admin`. Set `REDIS_URL` to a dedicated local Redis on port 6379. Use a private environment manager for secrets. The tools inherit exported variables.
 - `pnpm native` checks PostgreSQL and Redis and starts installed services with the system service commands. This cloud image lacked both system services. On a bare Linux image the installer builds checksum-verified PostgreSQL 16.13 with btree_gist and Redis 7.4.2 from source using curl, GCC, make and tar. These loopback-only builds are for local development. Set `GUESTFROM_NATIVE_HOME` to a writable absolute path to change the default `/workspace/.bin`.
-- `pnpm migrate` applies checksummed Drizzle SQL and custom migrations in order under a transaction advisory lock. `pnpm seed` is idempotent. `pnpm db:setup` combines native startup, migrations and demo seeding. Use migrations alone against a prepared deployment database.
+- `pnpm migrate` applies checksummed Drizzle SQL and custom migrations in order under a transaction advisory lock. `pnpm seed` is idempotent. `SEED_ORG=<workspace id> pnpm seed` adds the same sample data to an existing workspace that has no properties yet, and refuses in production. `pnpm db:setup` combines native startup, migrations and demo seeding. Use migrations alone against a prepared deployment database.
 - The default `KMS_MODE=local_mock` generates local 256-bit keys in the ignored `.local/` directory on first use. Keep the key material private and back it up separately from the data. Removing it makes existing encrypted credentials unreadable.
 - The workspace uses the database and Redis directly. In a new shell with an incompatible fallback pnpm, prepend `/workspace/.bin/node_modules/.bin` to PATH.
 
@@ -79,12 +79,19 @@ Start each service from its own folder with `pnpm start`. The API and worker sta
 | `ALLOW_LOOPBACK_SERVICES=1`                              | off         | Permits a local database or Redis address in production, for a sidecar proxy.                                                                         |
 | `WEBHOOK_SECRET_PREVIOUS`                                | none        | Keeps old webhook signatures valid during a rotation.                                                                                                 |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`             | none        | Usage metering, guest payment links and the signed `/api/hooks/stripe` endpoint.                                                                      |
+| `RESEND_API_KEY`, `MAIL_FROM`                            | none        | Team invitations by email (API only). Verify the sending domain in Resend first. Example sender: `Guestfrom <invites@guestfrom.app>`.                 |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | none        | Browser notifications.                                                                                                                                |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`                            | none        | Worker traces.                                                                                                                                        |
 
 ### People
 
-`pnpm provision` creates a workspace from `ORG_ID` (UUID), `ORG_SLUG`, `ORG_NAME`, `OWNER_ID` and optionally `STRIPE_CUSTOMER_ID`. The first owner signs in through `AUTH_USERS`, a JSON array of records with user, org, salt, hash and otp. The hash is the hex encoding of Node `scrypt(password, salt, 32)` and otp is the base32 authenticator seed. Everyone else joins by invitation: `POST /api/team/invite` returns a one-time token to pass on, and `POST /api/team/accept` sets that person's password and authenticator. `/api/team/role` and `/api/team/remove` end the person's sessions at once.
+`pnpm provision` creates a workspace from `ORG_ID` (UUID), `ORG_SLUG`, `ORG_NAME`, `OWNER_EMAIL` and optionally `STRIPE_CUSTOMER_ID`. It emails the owner an invitation, or prints the link when email is not set up. Run it with the same `APP_ORIGIN`, `RESEND_API_KEY` and `MAIL_FROM` as the API. Add the new ID to `ORG_IDS` and restart the API and worker so they serve that workspace.
+
+Everyone else joins from **Settings → Team**, where an owner or admin sends, cancels and removes. An invitation opens `/join`, works once and for 3 days, and sets that person's password and authenticator. Their email address is their user name. If an email cannot be sent, the screen offers the link to pass on.
+
+The older route still works: set `OWNER_ID` in place of `OWNER_EMAIL` and list the owner in `AUTH_USERS`, a JSON array of records with user, org, salt, hash and otp. The hash is the hex encoding of Node `scrypt(password, salt, 32)` and otp is the base32 authenticator seed.
+
+There is no public sign-up, password reset or guest email yet.
 
 ### Webhooks
 

@@ -69,7 +69,7 @@ it('P01 production has no demo sign-in, mock hook or simulated channel', async (
       payload: { demo: true },
       headers: { 'x-guestfrom': '1' },
     })
-    expect(demo.statusCode).toBe(401)
+    expect(demo.statusCode).toBe(400)
     const hook = await c.app.inject({ method: 'POST', url: `/hooks/${f.org}/mock`, payload: {} })
     expect(hook.statusCode).toBe(404)
     vi.resetModules()
@@ -280,7 +280,7 @@ it('P04 throttles and revokes sessions across instances', async () => {
   try {
     const ok = await login(c.app, 'pw')
     const cookie = String(ok.headers['set-cookie'])
-    for (const flag of ['HttpOnly', 'Secure', 'SameSite=Strict']) expect(cookie).toContain(flag)
+    for (const flag of ['HttpOnly', 'SameSite=Strict']) expect(cookie).toContain(flag)
     const as = (app: typeof second, url: string, method: 'GET' | 'POST' = 'GET') =>
       app.inject({ method, url, headers: { cookie: cookie.split(';')[0], 'x-guestfrom': '1' } })
     expect((await as(second, '/workspace')).statusCode).toBe(200)
@@ -460,6 +460,49 @@ it('P11 reports liveness separately from readiness', async () => {
       database: true,
       redis: true,
     })
+  } finally {
+    await c.close()
+    await f.cleanup()
+  }
+})
+it('P01 has no demo sign-in on a developer machine either', async () => {
+  const f = await fixture(),
+    c = await client(f.org, { boss: 'owner' })
+  try {
+    vi.stubEnv('AUTH_USERS', undefined)
+    const demo = await c.app.inject({
+      method: 'POST',
+      url: '/mobile/login',
+      payload: { demo: true },
+      headers: { 'x-guestfrom': '1' },
+    })
+    expect(demo.statusCode).toBe(400)
+  } finally {
+    await c.close()
+    await f.cleanup()
+  }
+})
+it('P04 keeps the session cookie HTTPS-only in production, and usable in Safari on local http', async () => {
+  const f = await fixture(),
+    c = await client(f.org, { boss: 'owner' })
+  const cookie = async () =>
+    String(
+      (
+        await c.app.inject({
+          method: 'POST',
+          url: '/logout',
+          payload: {},
+          headers: { 'x-guestfrom': '1' },
+        })
+      ).headers['set-cookie'],
+    )
+  try {
+    expect(await cookie()).toContain('HttpOnly; SameSite=Strict')
+    // Safari drops Secure cookies on http://localhost, so sign-in would silently do nothing.
+    expect(await cookie()).not.toContain('Secure')
+    vi.stubEnv('NODE_ENV', 'production')
+    vi.stubEnv('SESSION_KEY', random())
+    expect(await cookie()).toContain('Secure; HttpOnly; SameSite=Strict')
   } finally {
     await c.close()
     await f.cleanup()

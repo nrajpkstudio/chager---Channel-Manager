@@ -25,7 +25,7 @@ jest.mock('expo-local-authentication', () => ({
   authenticateAsync: jest.fn(),
 }))
 const id = '11111111-1111-4111-8111-111111111111'
-const demo: Workspace = {
+const workspace: Workspace = {
   org: {
     name: 'Harbor',
     default_currency: 'USD',
@@ -93,11 +93,11 @@ const demo: Workspace = {
 }
 const session = { token: 'saved', expires: Date.now() + 3600000 }
 const calls: unknown[] = []
-let served = demo
+let served = workspace
 beforeEach(() => {
   jest.clearAllMocks()
   calls.length = 0
-  served = demo
+  served = workspace
   jest.mocked(SecureStore.getItemAsync).mockResolvedValue(null)
   jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
     if (init?.body) calls.push(JSON.parse(String(init.body)))
@@ -110,11 +110,22 @@ beforeEach(() => {
   })
 })
 afterEach(() => jest.restoreAllMocks())
-async function open() {
+async function fillIn() {
   renderRouter('./app')
-  fireEvent.press(await screen.findByText('Open local demo'))
+  fireEvent.changeText(await screen.findByLabelText('Email or user name'), 'desk')
+  fireEvent.changeText(screen.getByLabelText('Password'), 'example password')
+  fireEvent.changeText(screen.getByLabelText('Authenticator code'), '123456')
+}
+async function open() {
+  await fillIn()
+  fireEvent.press(screen.getByText('Sign in'))
   await screen.findByText('Today')
 }
+it('offers only a real sign-in, with a button tall enough to tap', async () => {
+  await fillIn()
+  expect(screen.queryByText(/demo/i)).toBeNull()
+  expect(screen.getByRole('button', { name: 'Sign in' })).toHaveStyle({ minHeight: 46 })
+})
 it('signs in, renders today and writes a housekeeping change with the bearer token', async () => {
   await open()
   expect(screen.getByText('Ada')).toBeTruthy()
@@ -173,15 +184,13 @@ it('shows failed syncs and requests resync', async () => {
   await open()
   fireEvent.press(screen.getByText('Channels'))
   await screen.findByText('1 failed sync')
+  expect(screen.queryByText(/mock/)).toBeNull()
   fireEvent.press(screen.getByText('Resync all channels'))
   await screen.findByText(/Resync requested/)
   expect(calls).toContainEqual({ action: 'sync' })
 })
 it('uses secure storage for opt-in login and clears it on logout', async () => {
-  renderRouter('./app')
-  fireEvent.changeText(await screen.findByLabelText('User ID'), 'desk')
-  fireEvent.changeText(screen.getByLabelText('Password'), 'example password')
-  fireEvent.changeText(screen.getByLabelText('Authenticator code'), '123456')
+  await fillIn()
   fireEvent(await screen.findByLabelText('Use biometric unlock'), 'valueChange', true)
   fireEvent.press(screen.getByText('Sign in'))
   fireEvent.press(await screen.findByText('Sign out'))
@@ -211,9 +220,9 @@ it('shows a high priority alert and lets the desk dismiss it', async () => {
 })
 it('gives housekeeping only its rooms', async () => {
   served = {
-    ...demo,
+    ...workspace,
     role: 'housekeeping',
-    units: [{ ...demo.units[0], price: null }],
+    units: [{ ...workspace.units[0], price: null }],
     bookings: [],
     messages: [],
     rates: [],

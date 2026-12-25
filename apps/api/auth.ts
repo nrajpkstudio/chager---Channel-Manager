@@ -8,23 +8,23 @@ import { audit, type Origin } from '../../packages/audit'
 import { allow, cache } from '../../packages/cache'
 import { production } from '../../packages/config'
 import { tenant, demoOrg, findCredential, type Tx } from '../../packages/db'
-import { decrypt, secret, sign, verify, type Envelope } from '../../packages/security'
+import { decrypt, encrypt, secret, sign, verify, type Envelope } from '../../packages/security'
+import { canonical } from './invite'
 export const local = () => !production() && !process.env.AUTH_USERS
 const lifetime = 28800
-const session = z.object({
+const session = z.strictObject({
   org: z.uuid(),
   user: z.string(),
   sid: z.uuid(),
   issued: z.number(),
   expires: z.number(),
-  demo: z.boolean().optional(),
 })
 type Session = z.infer<typeof session>
 export function deny(message = 'Sign in required', statusCode = 401) {
   return Object.assign(Error(message), { statusCode })
 }
 /** Signs a new session. Only call this after the person has proved who they are. */
-export function issue(identity: { user: string; org: string; demo?: boolean }) {
+export function issue(identity: { user: string; org: string }) {
   const issued = Date.now(),
     expires = issued + lifetime * 1000
   const body = Buffer.from(
@@ -47,7 +47,7 @@ async function current(req: FastifyRequest): Promise<Session> {
   const [body, mac, extra] = token?.split('.') ?? []
   if (!body || !mac || extra !== undefined || !verify(secret('SESSION_KEY'), body, mac)) throw deny()
   const value = session.safeParse(JSON.parse(Buffer.from(body, 'base64url').toString())).data
-  if (!value || value.expires <= Date.now() || Boolean(value.demo) !== local()) throw deny()
+  if (!value || value.expires <= Date.now()) throw deny()
   // If the revocation list cannot be read, nobody gets the benefit of the doubt.
   const [ended, since] = await cache()
     .mget(sessionKey(value.sid), userKey(value.org, value.user))
@@ -91,11 +91,20 @@ export async function hashPassword(password: string) {
 }
 export const validCode = (seed: string, code: string) =>
   new TOTP({ secret: Secret.fromBase32(seed) }).validate({ token: code, window: 1 }) !== null
-async function find(user: string) {
-  const configured = accounts
-    .parse(JSON.parse(process.env.AUTH_USERS || '[]'))
-    .find((a) => a.user === user)
+/** A new authenticator secret: the link a phone scans, and the sealed copy to keep. */
+export async function authenticator(user: string, context: string) {
+  const key = new Secret({ size: 20 })
+  return {
+    otpauth: new TOTP({ issuer: 'Guestfrom', label: user, secret: key }).toString(),
+    sealed: await encrypt({ seed: key.base32 }, context),
+  }
+}
+const configuredAccount = (user: string) =>
+  accounts.parse(JSON.parse(process.env.AUTH_USERS || '[]')).find((a) => a.user === user)
+async function find(input: string) {
+  const configured = configuredAccount(input)
   if (configured) return configured
+  const user = canonical(input)
   const row = await findCredential(user)
   if (!row) return
   const org = row.organization_id
@@ -105,7 +114,11 @@ async function find(user: string) {
 async function authenticate(req: FastifyRequest, input: z.infer<typeof credentials>) {
   const account = await find(input.user)
   const limits = await Promise.all([
-    allow('login:' + (account ? account.org + ':' : '') + input.user.slice(0, 200), 6, 60),
+    allow(
+      'login:' + (account ? account.org + ':' + account.user : canonical(input.user).slice(0, 200)),
+      6,
+      60,
+    ),
     allow('login-ip:' + req.ip, 30, 60),
   ]).catch(() => {
     throw deny('Sign-in is temporarily unavailable', 503)
@@ -129,16 +142,12 @@ async function authenticate(req: FastifyRequest, input: z.infer<typeof credentia
   if (!valid) throw deny()
   return { user: account.user, org: account.org }
 }
+// Safari refuses Secure cookies on http://localhost, so only production, which is always HTTPS, sets it.
 const cookie = (value: string, age: number) =>
-  `guestfrom=${value}; Secure; HttpOnly; SameSite=Strict; Max-Age=${age}; Path=/`
+  `guestfrom=${value}; ${production() ? 'Secure; ' : ''}HttpOnly; SameSite=Strict; Max-Age=${age}; Path=/`
 export async function login(app: FastifyInstance) {
   app.post(api.login.path, async (req) => {
-    const input = api.login.input.parse(req.body)
-    if ('demo' in input) {
-      if (!local()) throw deny()
-      return issue({ user: 'demo', org: demoOrg, demo: true })
-    }
-    return issue(await authenticate(req, input))
+    return issue(await authenticate(req, api.login.input.parse(req.body)))
   })
   app.post(api.push.path, async (req) => {
     if (!req.headers.authorization) throw deny()

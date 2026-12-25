@@ -34,7 +34,7 @@ pnpm exec turbo run dev --filter=api --filter=worker
 
 `pnpm db:setup` checks or installs the native services, migrates and seeds the demo. On a workstation with existing PostgreSQL 16 and Redis instances, run `pnpm migrate && pnpm seed` instead. Keep the processes running. The API binds to `127.0.0.1:4000`. The worker processes the sync and message queues. Use one worker per development workspace.
 
-In a development build with no `AUTH_USERS` configured on the development API, tap **Open local demo**. Keep this API private because the demo grants owner access. For an authenticated workspace, provision the member and configure `AUTH_USERS` and `SESSION_KEY` as described in README.md. Sign in with the user ID, password and current six-digit authenticator code. **Use biometric unlock** saves the eight-hour bearer session to SecureStore and locks the app when it enters the background. Without that option, the session stays in memory. Sign out clears the saved session and attempts to unregister this device.
+The mobile app always needs a real sign-in. Provision a workspace as described in README.md and accept the invitation. To explore with sample properties and stays, fill that workspace with `SEED_ORG=<workspace id> pnpm seed`. Sign in with the email, password and current six-digit authenticator code. **Use biometric unlock** saves the eight-hour bearer session to SecureStore and locks the app when it enters the background. Without that option, the session stays in memory. Sign out clears the saved session and attempts to unregister this device.
 
 ### iOS Simulator
 
@@ -129,7 +129,7 @@ On a physical device tap **Inbox → Alerts**, grant notification permission and
 
 - Pull down on Home to reload. Check the organization's date, arrivals, departures and room status. The app refreshes every 15 seconds in the foreground and when returning to the app.
 - Tap a calendar cell and choose a quick adjustment, block or unblock. Rates apply to the room type. Blocks affect one door and unblocking preserves neighboring nights. Enter a custom rate or minimum and tap **Save rate and stay** for precise values.
-- Open a guest thread, review the reservation card, choose a template, then send. The inbox displays existing Airbnb, Booking.com and Direct conversations. Delivery depends on a configured connection for that channel. The demo seed includes only OTA messages.
+- Open a guest thread, review the reservation card, choose a template, then send. The inbox displays existing Airbnb, Booking.com and Direct conversations. Delivery depends on a configured connection for that channel. The sample data includes only OTA messages.
 - Open Channels and tap **Resync all channels** to retry failures and enqueue inventory updates. Actions follow the server's role permissions.
 
 ### Repeat verification

@@ -21,6 +21,7 @@ import {
 import { Calendar } from './calendar'
 import { Inbox } from './inbox'
 import { Connect } from './connect'
+import { TeamPanel } from './team'
 import {
   api,
   amount,
@@ -181,7 +182,7 @@ export default function Page() {
             }}
           >
             <h1>Guestfrom</h1>
-            <input name="user" placeholder="User" required />
+            <input name="user" placeholder="Email or user name" autoComplete="username" required />
             <input name="password" type="password" placeholder="Password" required />
             <input name="code" placeholder="Authenticator code" required />
             <button className="primary">Sign in</button>
@@ -249,7 +250,7 @@ export default function Page() {
   }
   async function subscribe() {
     try {
-      if (!d.vapid) throw Error('Configure VAPID keys to enable push')
+      if (!d.vapid) throw Error('Push alerts are not set up yet')
       const registration = await navigator.serviceWorker.ready
       const subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
@@ -454,7 +455,7 @@ export default function Page() {
                 <Badge name={c.name} />
                 <h3>{c.rooms} room types</h3>
                 <p>
-                  {c.provider === 'mock' ? 'Local simulator' : 'Channex'} · {c.status} · {c.markup}%
+                  {c.provider === 'mock' ? 'Sample channel' : 'Channex'} · {c.status} · {c.markup}%
                   markup
                 </p>
                 <button
@@ -857,7 +858,8 @@ export default function Page() {
               <>
                 <h3>{d.org.name}</h3>
                 <p>
-                  {d.user} · {d.role} · {d.local ? 'Local workspace' : 'MFA protected'}
+                  {d.user} · {d.role.replaceAll('_', ' ')}
+                  {!d.local && ' · Two-step sign-in on'}
                 </p>
                 <div className="list">
                   Billing · {d.org.billing_status}
@@ -886,6 +888,7 @@ export default function Page() {
                   </label>
                   <button className="primary">Save tax rules</button>
                 </form>
+                {['owner', 'admin'].includes(d.role) && <TeamPanel user={d.user} role={d.role} />}
                 <button className="outline" onClick={subscribe}>
                   <Bell />
                   Enable push alerts

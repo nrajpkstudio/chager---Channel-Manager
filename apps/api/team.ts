@@ -1,17 +1,27 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { timingSafeEqual } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
-import { Secret, TOTP } from 'otpauth'
 import { z } from 'zod'
-import { role } from '@guestfrom/shared'
+import { role, roles } from '@guestfrom/shared'
 import { audit } from '../../packages/audit'
 import { allow } from '../../packages/cache'
 import { tenant, type Tx } from '../../packages/db'
-import { decrypt, encrypt, type Envelope } from '../../packages/security'
-import { authorized, deny, hashPassword, managers, origin, revokeUser, validCode } from './auth'
+import { mailReady } from '../../packages/mail'
+import { decrypt, type Envelope } from '../../packages/security'
+import {
+  authenticator,
+  authorized,
+  deny,
+  hashPassword,
+  identity,
+  managers,
+  origin,
+  revokeUser,
+  validCode,
+} from './auth'
 import { requireBilling, requireSeat } from './billing'
+import { canonical, createInvite, deliverInvite, digest } from './invite'
 const user = z.string().trim().min(3).max(200)
 const properties = z.array(z.uuid()).max(500).default([])
-const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 /** Admins run the team, but only an owner may create, change or remove an owner. */
 function guard(actor: string, ...affected: string[]) {
   if (actor !== 'owner' && affected.includes('owner')) throw deny('Only an owner can manage owners', 403)
@@ -38,7 +48,8 @@ export async function team(app: FastifyInstance) {
   app.get('/team', async (req) =>
     authorized(
       req,
-      async (tx) => ({
+      async (tx, _actor, mine) => ({
+        roles: roles.filter((r) => mine === 'owner' || r !== 'owner'),
         members: await tx.rows(
           `select m.user_id "user",m.role,m.created_at since,coalesce(array_agg(p.property_id) filter(where p.property_id is not null),'{}') properties
            from organization_members m left join member_properties p on p.user_id=m.user_id group by m.id order by m.created_at`,
@@ -46,15 +57,19 @@ export async function team(app: FastifyInstance) {
         invites: await tx.rows(
           'select id,user_id "user",role,expires_at expires from member_invites where accepted_at is null and expires_at>now() order by created_at',
         ),
+        properties: await tx.rows('select id,name from properties order by name'),
+        mail: mailReady(),
         ...(await tx.one('select seat_limit seats from organizations')),
       }),
       managers,
     ),
   )
   app.post('/team/invite', async (req) => {
-    const input = z.object({ user, role, properties }).parse(req.body)
-    const token = randomBytes(32).toString('base64url')
-    return authorized(
+    const input = z.object({ user: user.transform(canonical), role, properties }).parse(req.body)
+    const sender = await identity(req)
+    if (!(await allow('invite:' + sender.org + ':' + sender.user, 30, 3600)))
+      throw deny('Too many invitations. Try again in an hour', 429)
+    const invite = await authorized(
       req,
       async (tx, actor, mine, from) => {
         guard(mine, input.role)
@@ -65,10 +80,7 @@ export async function team(app: FastifyInstance) {
         await requireSeat(tx)
         if ((await tx.rows('select id from organization_members where user_id=$1', [input.user])).length)
           throw deny('This person is already on the team', 409)
-        const { id, expires } = await tx.one<{ id: string; expires: Date }>(
-          `insert into member_invites(user_id,role,properties,token_hash,invited_by,expires_at) values($1,$2,$3,$4,$5,now()+interval '3 days') returning id,expires_at expires`,
-          [input.user, input.role, input.properties, digest(token), actor],
-        )
+        const created = await createInvite(tx, { ...input, by: actor })
         await audit(tx, {
           ...from,
           actor,
@@ -76,8 +88,24 @@ export async function team(app: FastifyInstance) {
           target: input.user,
           after: { role: input.role },
         })
-        // Shown once. Only its hash is stored, and the tenant travels with it so it can be looked up safely.
-        return { id, expires, token: tx.org + '.' + token }
+        return created
+      },
+      managers,
+    )
+    return deliverInvite(invite)
+  })
+  app.post('/team/cancel', async (req) => {
+    const { id } = z.object({ id: z.uuid() }).parse(req.body)
+    return authorized(
+      req,
+      async (tx, actor, mine, from) => {
+        const invite = await tx.one<{ user_id: string; role: string }>(
+          'delete from member_invites where id=$1 and accepted_at is null returning user_id,role',
+          [id],
+        )
+        guard(mine, invite.role)
+        await audit(tx, { ...from, actor, action: 'member_invite_cancelled', target: invite.user_id })
+        return { ok: true }
       },
       managers,
     )
@@ -159,8 +187,9 @@ export async function team(app: FastifyInstance) {
         user_id: string
         token_hash: string
         otp: Envelope | null
+        workspace: string
       }>(
-        'select id,user_id,token_hash,otp from member_invites where token_hash=$1 and accepted_at is null and expires_at>now()',
+        'select id,user_id,token_hash,otp,(select name from organizations) workspace from member_invites where token_hash=$1 and accepted_at is null and expires_at>now()',
         [digest(token)],
       )
       return row
@@ -169,15 +198,18 @@ export async function team(app: FastifyInstance) {
       throw deny('This invitation is not valid', 404)
     const context = org + ':otp:' + invite.user_id
     if (!input.password || !input.code) {
-      const secret = new Secret({ size: 20 })
-      const sealed = await encrypt({ seed: secret.base32 }, context)
+      const { otpauth, sealed } = await authenticator(invite.user_id, context)
       await tenant(org, (tx) =>
         tx.one('update member_invites set otp=$2 where id=$1 and accepted_at is null returning id', [
           invite.id,
           sealed,
         ]),
       )
-      return { otpauth: new TOTP({ issuer: 'Guestfrom', label: invite.user_id, secret }).toString() }
+      return {
+        otpauth,
+        user: invite.user_id,
+        workspace: invite.workspace,
+      }
     }
     if (!invite.otp) throw deny('Set up the authenticator first', 409)
     if (!(await allow('accept:' + invite.id, 6, 60))) throw deny('Wait a minute', 429)

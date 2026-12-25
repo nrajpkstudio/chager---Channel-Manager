@@ -39,7 +39,7 @@ it('uses password and TOTP, protects mobile operations and isolates device token
     await tenant(f.org, (t) =>
       t.rows("insert into organization_members(user_id,role) values($1,'owner')", [user]),
     )
-    expect((await post(api.login.path, { demo: true })).statusCode).toBe(401)
+    expect((await post(api.login.path, { demo: true })).statusCode).toBe(400)
     expect((await post(api.login.path, { ...credentials, password: 'bad' })).statusCode).toBe(401)
     expect((await post(api.login.path, { ...credentials, code: 'abcdef' })).statusCode).toBe(401)
     const web = await post('/login', credentials)
