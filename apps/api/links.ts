@@ -3,7 +3,7 @@ import { allow } from '../../packages/cache'
 import { secret, sign, verify } from '../../packages/security'
 import { deny } from './auth'
 export const site = () => process.env.APP_ORIGIN ?? 'http://localhost:3000'
-type Purpose = 'signup'
+type Purpose = 'signup' | 'reset'
 // The purpose is signed too, so a link never works as a session or on another page.
 const seal = (purpose: Purpose, body: string) => sign(secret('SESSION_KEY'), purpose + ':' + body)
 /** An emailed link carries its own signed details, so nothing is stored until it is used. */

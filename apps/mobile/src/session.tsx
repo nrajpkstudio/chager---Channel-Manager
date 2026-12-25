@@ -87,7 +87,12 @@ export function LoginScreen() {
   useEffect(() => {
     // Without an answer there are simply no extra buttons. Signing in still works.
     signUpOffer()
-      .then(({ open, url }) => offer([...(open ? [{ label: 'Create your account', url }] : [])]))
+      .then(({ open, url, reset }) =>
+        offer([
+          ...(reset ? [{ label: 'Forgot your password?', url: reset }] : []),
+          ...(open ? [{ label: 'Create your account', url }] : []),
+        ]),
+      )
       .catch(() => offer([]))
   }, [])
   useEffect(() => {

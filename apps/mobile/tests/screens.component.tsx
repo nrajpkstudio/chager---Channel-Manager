@@ -95,8 +95,8 @@ const workspace: Workspace = {
 const session = { token: 'saved', expires: Date.now() + 3600000 }
 const calls: unknown[] = []
 let served = workspace
-type Offer = { open: boolean; url: string }
-const closed: Offer = { open: false, url: 'https://guestfrom.app/signup' }
+type Offer = { open: boolean; url: string; reset: string | null }
+const closed: Offer = { open: false, url: 'https://guestfrom.app/signup', reset: null }
 let offer = closed
 beforeEach(() => {
   jest.clearAllMocks()
@@ -133,17 +133,20 @@ it('offers only a real sign-in, with a button tall enough to tap', async () => {
   expect(screen.queryByText(/demo/i)).toBeNull()
   expect(screen.getByRole('button', { name: 'Sign in' })).toHaveStyle({ minHeight: 46 })
 })
-it('opens sign-up in the browser, and only while it is open', async () => {
+it('opens sign-up and password reset in the browser, and only while they are offered', async () => {
   const visit = jest.spyOn(Linking, 'openURL').mockResolvedValue(true)
   const { unmount } = renderRouter('./app')
   await screen.findByText('Welcome back')
   await waitFor(() => expect(global.fetch).toHaveBeenCalledWith(origin + '/signup', expect.anything()))
   expect(screen.queryByText('Create your account')).toBeNull()
+  expect(screen.queryByText('Forgot your password?')).toBeNull()
   unmount()
-  offer = { ...closed, open: true }
+  offer = { ...closed, open: true, reset: 'https://guestfrom.app/reset' }
   renderRouter('./app')
   fireEvent.press(await screen.findByText('Create your account'))
   expect(visit).toHaveBeenCalledWith('https://guestfrom.app/signup')
+  fireEvent.press(screen.getByText('Forgot your password?'))
+  expect(visit).toHaveBeenCalledWith('https://guestfrom.app/reset')
 })
 it('signs in, renders today and writes a housekeeping change with the bearer token', async () => {
   await open()

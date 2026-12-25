@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { audit } from '../../packages/audit'
 import { peek, put } from '../../packages/cache'
 import { tenant } from '../../packages/db'
-import { letter, sendMail } from '../../packages/mail'
+import { letter, mailReady, sendMail } from '../../packages/mail'
 import { decrypt, type Envelope } from '../../packages/security'
 import { authenticator, deny, hashPassword, hasAccount, origin, validCode } from './auth'
 import { canonical } from './invite'
@@ -32,6 +32,7 @@ export async function signup(app: FastifyInstance) {
   app.get(api.signup.path, async () => ({
     open: isOpen(),
     url: site() + '/signup',
+    reset: mailReady() ? site() + '/reset' : null,
     currencies: currencies.map((code) => ({ code, name: names.of(code) ?? code })),
   }))
   app.post(api.signup.path, async (req) => {
@@ -49,7 +50,8 @@ export async function signup(app: FastifyInstance) {
           subject: 'You already have a Guestfrom account',
           ...letter({
             intro: 'Someone, probably you, tried to sign up with this email. It already has an account.',
-            steps: 'Sign in with this email, your password and a code from your authenticator app.',
+            steps:
+              'Sign in with this email, your password and a code from your authenticator app. If you forgot your password, you can reset it there.',
             button: 'Sign in',
             link: site(),
           }),

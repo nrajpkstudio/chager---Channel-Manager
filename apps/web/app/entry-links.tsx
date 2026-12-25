@@ -1,8 +1,8 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { api } from './model'
-type Offer = { open: boolean }
-/** Shown under the sign-in form. The link appears only while sign-up is open. */
+type Offer = { open: boolean; reset: string | null }
+/** Shown under the sign-in form. Each link appears only while the server offers it. */
 export function EntryLinks() {
   const [offer, set] = useState<Offer>()
   useEffect(() => {
@@ -12,6 +12,11 @@ export function EntryLinks() {
   }, [])
   return (
     <>
+      {offer?.reset && (
+        <p>
+          <a href="/reset">Forgot your password?</a>
+        </p>
+      )}
       {offer?.open && (
         <p>
           New to Guestfrom? <a href="/signup">Create your account</a>

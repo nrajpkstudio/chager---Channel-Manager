@@ -13,6 +13,7 @@ import { history, noteRead } from './history'
 import { hooks } from './hooks'
 import { mutate, snapshot } from './operations'
 import { requestPayment } from './payments'
+import { reset } from './reset'
 import { signup } from './signup'
 import { pulse } from './snapshot'
 import { team } from './team'
@@ -92,6 +93,7 @@ export function buildApi() {
   app.register(history)
   app.register(team)
   app.register(signup)
+  app.register(reset)
   app.get('/healthz', async () => ({ ok: true }))
   app.get('/readyz', async (_req, reply) => {
     const [database, redis] = await Promise.all(

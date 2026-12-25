@@ -290,7 +290,7 @@ export const api = {
       currency: z.enum(currencies),
       timezone: z.string().max(64).optional(),
     }),
-    output: z.object({ open: z.boolean(), url: z.url() }),
+    output: z.object({ open: z.boolean(), url: z.url(), reset: z.url().nullable() }),
   },
   workspace: { path: '/workspace', output: workspace },
   change: { path: '/change', input: changeSchema, output: ok },

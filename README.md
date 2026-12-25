@@ -94,7 +94,9 @@ The older route still works: set `OWNER_ID` in place of `OWNER_EMAIL` and list t
 
 With `SIGN_UP=open`, anyone can also start at `/signup` with a business name, email and currency. The emailed link works for one day and carries the request, signed, so nothing is stored for an unconfirmed address. The workspace and its owner are created together once the password and authenticator are set. The reply is the same whether or not an address already has an account. Limits are 3 sign-ups an hour for an address and 10 for a connection. The worker starts serving a new workspace within about 15 seconds. New workspaces are in trial, and nothing ends a trial automatically yet.
 
-There is no password reset or guest email yet.
+**Forgot your password?** on the sign-in page emails a link that works for one hour. Choosing a new password also needs a current code from that person's authenticator. It ends all their sessions, spends any other reset links and emails them a notice. Someone who has lost their authenticator has to be removed and invited again. A sole owner cannot be recovered that way yet, so keep two owners. Accounts listed in `AUTH_USERS` are not covered.
+
+There is no guest email yet.
 
 ### Webhooks
 
