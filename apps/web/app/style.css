@@ -707,6 +707,14 @@ input[type='checkbox'] {
   display: grid;
   gap: 18px;
 }
+.login h1::before {
+  content: '';
+  display: block;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 16px;
+  background: url(/mark.svg) center/cover;
+}
 .toast {
   position: fixed;
   bottom: 22px;

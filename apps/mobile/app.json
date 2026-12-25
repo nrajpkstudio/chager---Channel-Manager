@@ -5,6 +5,7 @@
     "scheme": "guestfrom",
     "version": "1.0.0",
     "platforms": ["ios", "android"],
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "backgroundColor": "#FAFAFA",
     "ios": {
@@ -13,7 +14,14 @@
         "NSFaceIDUsageDescription": "Unlock your saved Guestfrom session with Face ID."
       }
     },
-    "android": { "package": "com.guestfrom.mobile" },
+    "android": {
+      "package": "com.guestfrom.mobile",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "monochromeImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#11675d"
+      }
+    },
     "plugins": ["expo-router", "expo-secure-store", "expo-local-authentication", "expo-notifications"]
   }
 }

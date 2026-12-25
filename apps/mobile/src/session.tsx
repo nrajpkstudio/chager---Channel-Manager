@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import {
   Alert,
   AppState,
+  Image,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -13,7 +14,7 @@ import {
 import * as Local from 'expo-local-authentication'
 import * as SecureStore from 'expo-secure-store'
 import { mobileSession, type Login, type Session } from '@guestfrom/shared'
-import Feather from '@expo/vector-icons/Feather'
+import icon from '../assets/icon.png'
 import { Button, fieldStyle } from './ui'
 import { signIn, signOut, errorText, origin } from './client'
 import { disablePush } from './push'
@@ -149,9 +150,7 @@ export function LoginScreen() {
         keyboardShouldPersistTaps="handled"
       >
         <View className="flex-row items-center gap-2 mb-5">
-          <View className="rounded-2xl p-3 bg-teal">
-            <Feather name="key" size={22} color="white" />
-          </View>
+          <Image source={icon} style={{ width: 48, height: 48, borderRadius: 12 }} />
           <Text className="text-2xl font-semibold text-ink">Guestfrom</Text>
         </View>
         <Text accessibilityRole="header" className="text-4xl font-semibold text-ink tracking-tight">
