@@ -720,6 +720,16 @@ input[type='checkbox'] {
   height: 176px;
   margin: auto;
 }
+.first {
+  display: grid;
+  gap: 14px;
+  justify-items: center;
+  padding: 12vh 22px;
+  text-align: center;
+}
+.login label {
+  margin: 0;
+}
 .login a {
   color: var(--accent);
 }

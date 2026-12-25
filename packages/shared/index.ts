@@ -160,6 +160,13 @@ export const credentials = z.object({
   password: z.string().max(512),
   code: z.string().length(6),
 })
+// A workspace keeps one currency for good. Those with three decimals are not supported.
+export const currencies = [
+  ...['AED', 'ARS', 'AUD', 'BGN', 'BRL', 'CAD', 'CHF', 'CLP', 'CNY', 'COP', 'CRC', 'CZK', 'DKK'],
+  ...['EGP', 'EUR', 'GBP', 'GEL', 'GHS', 'HKD', 'HUF', 'IDR', 'ILS', 'INR', 'ISK', 'JPY', 'KES'],
+  ...['KRW', 'LKR', 'MAD', 'MUR', 'MXN', 'MYR', 'NGN', 'NOK', 'NPR', 'NZD', 'PEN', 'PHP', 'PKR'],
+  ...['PLN', 'QAR', 'RON', 'SAR', 'SEK', 'SGD', 'THB', 'TRY', 'TWD', 'TZS', 'UAH', 'USD', 'VND', 'ZAR'],
+]
 export const mobileSession = z.object({ token: z.string().min(1), expires: z.number().int() })
 export const pushRegistration = z.object({
   token: z
@@ -275,6 +282,16 @@ export type PushRegistration = z.infer<typeof pushRegistration>
 const ok = z.object({ ok: z.literal(true) })
 export const api = {
   login: { path: '/mobile/login', input: credentials, output: mobileSession },
+  signup: {
+    path: '/signup',
+    input: z.object({
+      business: z.string().trim().min(1).max(80),
+      email: z.string().trim().max(254).pipe(z.email()),
+      currency: z.enum(currencies),
+      timezone: z.string().max(64).optional(),
+    }),
+    output: z.object({ open: z.boolean(), url: z.url() }),
+  },
   workspace: { path: '/workspace', output: workspace },
   change: { path: '/change', input: changeSchema, output: ok },
   push: { path: '/mobile/push-token', input: pushRegistration, output: ok },

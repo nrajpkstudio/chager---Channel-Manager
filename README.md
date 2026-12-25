@@ -56,15 +56,15 @@ Start each service from its own folder with `pnpm start`. The API and worker sta
 
 ### Required settings
 
-| Setting                         | Meaning                                                                                                                                                              |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                  | Login used by the API and worker. It must own nothing and be a member of `chager_runtime`.                                                                           |
-| `MIGRATION_DATABASE_URL`        | Owner login used only by `pnpm migrate`. Migration grants `chager_runtime` to the login in `DATABASE_URL`. Do not give this to the services.                         |
-| `REDIS_URL`                     | Queues, session revocation, rate limits and connection state. Use persistence and `noeviction`.                                                                      |
-| `SESSION_KEY`, `WEBHOOK_SECRET` | Two different 32-byte random values, base64 encoded.                                                                                                                 |
-| `ORG_IDS`                       | Comma-separated tenant UUIDs. Restart the API and worker after changing it.                                                                                          |
-| `KMS_MODE=aws`, `KMS_KEY_ID`    | Key that wraps channel credentials and authenticator seeds. Supply AWS region and credentials the usual way. Credentials made with `local_mock` must be reconnected. |
-| `APP_ORIGIN`                    | Public `https://` origin of the web app (API only).                                                                                                                  |
+| Setting                         | Meaning                                                                                                                                                                    |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                  | Login used by the API and worker. It must own nothing and be a member of `chager_runtime`.                                                                                 |
+| `MIGRATION_DATABASE_URL`        | Owner login used only by `pnpm migrate`. Migration grants `chager_runtime` to the login in `DATABASE_URL`. Do not give this to the services.                               |
+| `REDIS_URL`                     | Queues, session revocation, rate limits and connection state. Use persistence and `noeviction`.                                                                            |
+| `SESSION_KEY`, `WEBHOOK_SECRET` | Two different 32-byte random values, base64 encoded.                                                                                                                       |
+| `ORG_IDS`                       | `all` to serve every workspace, including ones that sign up later, or a comma-separated list of tenant UUIDs. A fixed list needs an API and worker restart after a change. |
+| `KMS_MODE=aws`, `KMS_KEY_ID`    | Key that wraps channel credentials and authenticator seeds. Supply AWS region and credentials the usual way. Credentials made with `local_mock` must be reconnected.       |
+| `APP_ORIGIN`                    | Public `https://` origin of the web app (API only).                                                                                                                        |
 
 ### Optional settings
 
@@ -79,19 +79,22 @@ Start each service from its own folder with `pnpm start`. The API and worker sta
 | `ALLOW_LOOPBACK_SERVICES=1`                              | off         | Permits a local database or Redis address in production, for a sidecar proxy.                                                                         |
 | `WEBHOOK_SECRET_PREVIOUS`                                | none        | Keeps old webhook signatures valid during a rotation.                                                                                                 |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`             | none        | Usage metering, guest payment links and the signed `/api/hooks/stripe` endpoint.                                                                      |
-| `RESEND_API_KEY`, `MAIL_FROM`                            | none        | Team invitations by email (API only). Verify the sending domain in Resend first. Example sender: `Guestfrom <invites@guestfrom.app>`.                 |
+| `RESEND_API_KEY`, `MAIL_FROM`                            | none        | Invitations and sign-up emails (API only). Verify the sending domain in Resend first. Example sender: `Guestfrom <invites@guestfrom.app>`.            |
+| `SIGN_UP=open`                                           | closed      | Lets anyone create a workspace at `/signup` (API only). Needs email and `ORG_IDS=all`.                                                                |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | none        | Browser notifications.                                                                                                                                |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`                            | none        | Worker traces.                                                                                                                                        |
 
 ### People
 
-`pnpm provision` creates a workspace from `ORG_ID` (UUID), `ORG_SLUG`, `ORG_NAME`, `OWNER_EMAIL` and optionally `STRIPE_CUSTOMER_ID`. It emails the owner an invitation, or prints the link when email is not set up. Run it with the same `APP_ORIGIN`, `RESEND_API_KEY` and `MAIL_FROM` as the API. Add the new ID to `ORG_IDS` and restart the API and worker so they serve that workspace.
+`pnpm provision` creates a workspace from `ORG_ID` (UUID), `ORG_SLUG`, `ORG_NAME`, `OWNER_EMAIL` and optionally `STRIPE_CUSTOMER_ID`. It emails the owner an invitation, or prints the link when email is not set up. Run it with the same `APP_ORIGIN`, `RESEND_API_KEY` and `MAIL_FROM` as the API. With a fixed `ORG_IDS` list, add the new ID and restart the API and worker so they serve that workspace.
 
 Everyone else joins from **Settings → Team**, where an owner or admin sends, cancels and removes. An invitation opens `/join`, works once and for 3 days, and sets that person's password and authenticator. Their email address is their user name. If an email cannot be sent, the screen offers the link to pass on.
 
 The older route still works: set `OWNER_ID` in place of `OWNER_EMAIL` and list the owner in `AUTH_USERS`, a JSON array of records with user, org, salt, hash and otp. The hash is the hex encoding of Node `scrypt(password, salt, 32)` and otp is the base32 authenticator seed.
 
-There is no public sign-up, password reset or guest email yet.
+With `SIGN_UP=open`, anyone can also start at `/signup` with a business name, email and currency. The emailed link works for one day and carries the request, signed, so nothing is stored for an unconfirmed address. The workspace and its owner are created together once the password and authenticator are set. The reply is the same whether or not an address already has an account. Limits are 3 sign-ups an hour for an address and 10 for a connection. The worker starts serving a new workspace within about 15 seconds. New workspaces are in trial, and nothing ends a trial automatically yet.
+
+There is no password reset or guest email yet.
 
 ### Webhooks
 

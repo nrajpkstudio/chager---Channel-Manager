@@ -101,6 +101,8 @@ export async function authenticator(user: string, context: string) {
 }
 const configuredAccount = (user: string) =>
   accounts.parse(JSON.parse(process.env.AUTH_USERS || '[]')).find((a) => a.user === user)
+export const hasAccount = async (user: string) =>
+  configuredAccount(user) !== undefined || (await findCredential(user)) !== undefined
 async function find(input: string) {
   const configured = configuredAccount(input)
   if (configured) return configured

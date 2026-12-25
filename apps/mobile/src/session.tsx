@@ -4,6 +4,7 @@ import {
   AppState,
   Image,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   ScrollView,
   Switch,
@@ -16,7 +17,7 @@ import * as SecureStore from 'expo-secure-store'
 import { mobileSession, type Login, type Session } from '@guestfrom/shared'
 import icon from '../assets/icon.png'
 import { Button, fieldStyle } from './ui'
-import { signIn, signOut, errorText, origin } from './client'
+import { signIn, signOut, signUpOffer, errorText, origin } from './client'
 import { disablePush } from './push'
 
 const key = 'guestfrom.session'
@@ -81,7 +82,14 @@ export function LoginScreen() {
     [remember, setRemember] = useState(false),
     [saved, hasSaved] = useState(false)
   const [busy, loading] = useState(false),
-    [error, report] = useState('')
+    [error, report] = useState(''),
+    [links, offer] = useState<{ label: string; url: string }[]>([])
+  useEffect(() => {
+    // Without an answer there are simply no extra buttons. Signing in still works.
+    signUpOffer()
+      .then(({ open, url }) => offer([...(open ? [{ label: 'Create your account', url }] : [])]))
+      .catch(() => offer([]))
+  }, [])
   useEffect(() => {
     void Promise.all([
       Local.hasHardwareAsync(),
@@ -214,6 +222,16 @@ export function LoginScreen() {
           disabled={busy || !user.trim() || !password || !/^\d{6}$/.test(code)}
           onPress={() => void enter({ user: user.trim(), password, code })}
         />
+        {links.map(({ label, url }) => (
+          <Button
+            key={label}
+            quiet
+            label={label}
+            onPress={() =>
+              void Linking.openURL(url).catch(() => report('Open ' + url + ' in your browser.'))
+            }
+          />
+        ))}
       </ScrollView>
     </KeyboardAvoidingView>
   )

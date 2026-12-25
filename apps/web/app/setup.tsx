@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { api } from './model'
 type Invite = { otpauth: string; user: string; workspace: string }
-type Props = { route: 'team/accept'; intro: string; verb: string }
+type Props = { route: 'team/accept' | 'signup/accept'; intro: string; verb: string }
 /** Opened from an emailed link. The token stays after # and is only sent once the person chooses to continue. */
 export function Setup({ route, intro, verb }: Props) {
   const [invite, set] = useState<Invite>(),

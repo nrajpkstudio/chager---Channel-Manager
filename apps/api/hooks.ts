@@ -3,7 +3,7 @@ import type { IncomingHttpHeaders } from 'node:http'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { production } from '../../packages/config'
-import { tenant, orgs } from '../../packages/db'
+import { serves, tenant } from '../../packages/db'
 import { secret, sign, verify } from '../../packages/security'
 import { stripeEvent } from './stripe'
 export const hookKey = (org: string, provider: string, name = 'WEBHOOK_SECRET') =>
@@ -70,7 +70,7 @@ export async function hooks(app: FastifyInstance) {
       .parse(req.params)
     if (provider === 'mock' && production()) return reply.code(404).send({ error: 'Not found' })
     const raw = z.string().parse(req.body)
-    if (!orgs().includes(org) || !verifyHook(org, provider, raw, req.headers))
+    if (!(await serves(org)) || !verifyHook(org, provider, raw, req.headers))
       return reply.code(401).send({ error: 'Invalid signature' })
     const event = envelope.parse(JSON.parse(raw))
     // Without a provider ID, the exact bytes identify a repeat.

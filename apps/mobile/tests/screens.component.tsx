@@ -1,3 +1,4 @@
+import { Linking } from 'react-native'
 import { fireEvent, screen, renderRouter, waitFor } from 'expo-router/testing-library'
 import * as Local from 'expo-local-authentication'
 import * as SecureStore from 'expo-secure-store'
@@ -94,10 +95,14 @@ const workspace: Workspace = {
 const session = { token: 'saved', expires: Date.now() + 3600000 }
 const calls: unknown[] = []
 let served = workspace
+type Offer = { open: boolean; url: string }
+const closed: Offer = { open: false, url: 'https://guestfrom.app/signup' }
+let offer = closed
 beforeEach(() => {
   jest.clearAllMocks()
   calls.length = 0
   served = workspace
+  offer = closed
   jest.mocked(SecureStore.getItemAsync).mockResolvedValue(null)
   jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
     if (init?.body) calls.push(JSON.parse(String(init.body)))
@@ -105,7 +110,9 @@ beforeEach(() => {
       ? served
       : String(url).endsWith('/login')
         ? session
-        : { ok: true }
+        : String(url).endsWith('/signup')
+          ? offer
+          : { ok: true }
     return new Response(JSON.stringify(data), { status: 200 })
   })
 })
@@ -125,6 +132,18 @@ it('offers only a real sign-in, with a button tall enough to tap', async () => {
   await fillIn()
   expect(screen.queryByText(/demo/i)).toBeNull()
   expect(screen.getByRole('button', { name: 'Sign in' })).toHaveStyle({ minHeight: 46 })
+})
+it('opens sign-up in the browser, and only while it is open', async () => {
+  const visit = jest.spyOn(Linking, 'openURL').mockResolvedValue(true)
+  const { unmount } = renderRouter('./app')
+  await screen.findByText('Welcome back')
+  await waitFor(() => expect(global.fetch).toHaveBeenCalledWith(origin + '/signup', expect.anything()))
+  expect(screen.queryByText('Create your account')).toBeNull()
+  unmount()
+  offer = { ...closed, open: true }
+  renderRouter('./app')
+  fireEvent.press(await screen.findByText('Create your account'))
+  expect(visit).toHaveBeenCalledWith('https://guestfrom.app/signup')
 })
 it('signs in, renders today and writes a housekeeping change with the bearer token', async () => {
   await open()
@@ -146,7 +165,7 @@ it('unlocks only after biometric success', async () => {
   renderRouter('./app')
   fireEvent.press(await screen.findByText('Unlock with biometrics'))
   await screen.findByText(/Unlock cancelled/)
-  expect(global.fetch).not.toHaveBeenCalled()
+  expect(global.fetch).not.toHaveBeenCalledWith(origin + '/workspace', expect.anything())
   fireEvent.press(screen.getByText('Unlock with biometrics'))
   await screen.findByText('Today')
 })

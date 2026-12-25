@@ -30,10 +30,26 @@ const owner = () =>
 export async function closePools() {
   await Promise.all([pool.end(), admin?.end()])
 }
-export const orgs = () => {
+const everyone = () => process.env.ORG_IDS === 'all'
+function listed() {
   const ids = process.env.ORG_IDS
   if (!ids && production()) throw Error('ORG_IDS is required')
   return (ids || demoOrg).split(',').map((s) => z.uuid().parse(s.trim()))
+}
+const allowed = (org: string) => org !== demoOrg || !production()
+/** The workspaces this deployment serves: a fixed list, or every one there is right now. */
+export async function orgs() {
+  if (!everyone()) return listed()
+  const rows = await transaction('', pool, true, (tx) =>
+    tx.rows<{ id: string }>('select list_tenants() id'),
+  )
+  return rows.map((r) => r.id).filter(allowed)
+}
+export async function serves(org: string) {
+  if (!everyone()) return listed().includes(org)
+  return (
+    allowed(org) && (await tenant(org, (tx) => tx.rows('select id from organizations'))).length === 1
+  )
 }
 function context(client: PoolClient, org: string) {
   return {

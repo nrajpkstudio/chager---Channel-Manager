@@ -19,8 +19,10 @@ export function productionProblems(env: Env, service: 'api' | 'worker'): string[
     problems.push('SESSION_KEY and WEBHOOK_SECRET must differ')
   need(
     'ORG_IDS',
-    (v) => v.split(',').every((id) => z.uuid().safeParse(id.trim()).success && id.trim() !== demoOrg),
-    'must list real tenant IDs, never the demo tenant',
+    (v) =>
+      v === 'all' ||
+      v.split(',').every((id) => z.uuid().safeParse(id.trim()).success && id.trim() !== demoOrg),
+    'must be all, or list real tenant IDs and never the demo tenant',
   )
   need(
     'DATABASE_URL',
@@ -35,8 +37,13 @@ export function productionProblems(env: Env, service: 'api' | 'worker'): string[
       )
   if (env.KMS_MODE !== 'aws') problems.push('KMS_MODE must be aws')
   if (!env.KMS_KEY_ID) problems.push('KMS_KEY_ID is missing')
+  if (service === 'api' && env.SIGN_UP) {
+    need('SIGN_UP', (v) => v === 'open', 'must be open, or left out')
+    // The worker would never serve a new customer that is missing from a fixed list.
+    if (env.ORG_IDS !== 'all') problems.push('ORG_IDS must be all when SIGN_UP is open')
+  }
   // Half a setup would silently send nothing.
-  if (service === 'api' && (env.RESEND_API_KEY || env.MAIL_FROM)) {
+  if (service === 'api' && (env.RESEND_API_KEY || env.MAIL_FROM || env.SIGN_UP)) {
     need('RESEND_API_KEY', () => true, '')
     need('MAIL_FROM', (v) => /^[^<>]+@[^<>]+$|<[^<>]+@[^<>]+>$/.test(v), 'must contain a sender address')
   }

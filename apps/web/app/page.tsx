@@ -22,6 +22,7 @@ import { Calendar } from './calendar'
 import { Inbox } from './inbox'
 import { Connect } from './connect'
 import { TeamPanel } from './team'
+import { EntryLinks } from './entry-links'
 import {
   api,
   amount,
@@ -186,6 +187,7 @@ export default function Page() {
             <input name="password" type="password" placeholder="Password" required />
             <input name="code" placeholder="Authenticator code" required />
             <button className="primary">Sign in</button>
+            <EntryLinks />
             {toast}
           </form>
         ) : error ? (
@@ -387,7 +389,25 @@ export default function Page() {
             ))}
           </section>
         )}
-        {view === 0 && <Calendar data={d} show={show} select={select} jump={jump} />}
+        {view === 0 &&
+          (d.units.length ? (
+            <Calendar data={d} show={show} select={select} jump={jump} />
+          ) : (
+            <div className="panel first">
+              <h2>Welcome to {d.org.name}</h2>
+              {['owner', 'admin'].includes(d.role) ? (
+                <>
+                  <p>Add your first property and room to open your calendar.</p>
+                  <button className="primary" onClick={() => open('property')}>
+                    <Plus />
+                    Add your first property
+                  </button>
+                </>
+              ) : (
+                <p>There are no rooms for you to see yet. Ask an owner or admin to add them.</p>
+              )}
+            </div>
+          ))}
         {view === 1 && <Inbox data={d} save={save} show={show} />}
         {view === 2 && (
           <>

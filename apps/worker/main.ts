@@ -4,12 +4,13 @@ import { NodeSDK } from '@opentelemetry/sdk-node'
 import Stripe from 'stripe'
 import { cache, closeCache, once } from '../../packages/cache'
 import { production } from '../../packages/config'
-import { closePools, enforceRuntimeRole, orgs, pool, tenant } from '../../packages/db'
+import { closePools, enforceRuntimeRole, pool, tenant } from '../../packages/db'
 import { log, reason } from '../../packages/log'
 import { processInbox, reconcile, sendMessages } from './inbox'
 import { expireHolds, extendSchedules, signals } from './lifecycle'
 import { notify, vapid } from './notify'
 import { distribution } from './sync'
+import { serveNew } from './tenants'
 await enforceRuntimeRole()
 const sdk = process.env.OTEL_EXPORTER_OTLP_ENDPOINT ? new NodeSDK() : undefined
 sdk?.start()
@@ -67,7 +68,9 @@ function periodic(name: string, ms: number, action: () => Promise<unknown>) {
 }
 let draining = false
 const push = vapid()
-const workers = orgs().map((org) => {
+const served = new Set<string>(),
+  workers: ReturnType<typeof distribution>[] = []
+function serve(org: string) {
   const worker = distribution(org)
   beats.set('dispatch:' + org, Date.now())
   beats.set('inbox:' + org, Date.now())
@@ -82,8 +85,16 @@ const workers = orgs().map((org) => {
   periodic('rules:' + org, 600000, () => scheduled('rules:' + org, 86400, () => extendSchedules(org)))
   periodic('reconcile:' + org, 600000, () => scheduled('reconcile:' + org, 21600, () => reconcile(org)))
   periodic('meter:' + org, 3600000, () => scheduled('meter:' + org, 43200, () => meter(org)))
-  return worker
-})
+  workers.push(worker)
+}
+await serveNew(served, serve)
+// A workspace that has just signed up starts syncing without a restart.
+if (process.env.ORG_IDS === 'all')
+  periodic('tenants', 15000, async () => {
+    if (draining) return
+    const added = await serveNew(served, (org) => !draining && serve(org))
+    if (added) log('info', 'tenants_added', { added, tenants: workers.length })
+  })
 /** Ready means the stores answer and the two loops that carry bookings have both finished lately. */
 async function ready() {
   const works = (check: Promise<unknown>) =>

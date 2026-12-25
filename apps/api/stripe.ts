@@ -1,7 +1,7 @@
 import Stripe from 'stripe'
 import Decimal from 'decimal.js'
 import { alert, audit } from '../../packages/audit'
-import { orgs, tenant, type Tx } from '../../packages/db'
+import { orgs, serves, tenant, type Tx } from '../../packages/db'
 import { deny } from './auth'
 const whole = new Set('BIF CLP DJF GNF JPY KMF KRW MGA PYG RWF VND VUV XAF XOF XPF'.split(' '))
 const thousandths = new Set('BHD JOD KWD OMR TND'.split(' '))
@@ -19,9 +19,8 @@ const reference = (value: string | { id: string } | null | undefined) =>
   typeof value === 'string' ? value : value?.id
 /** Finds the tenant an event is about. A named tenant still has to be one this deployment serves. */
 async function locate(named: string | undefined, matches: (tx: Tx) => Promise<unknown[]>) {
-  const known = orgs()
-  for (const org of named ? known.filter((o) => o === named) : known)
-    if ((await tenant(org, matches)).length) return org
+  const known = !named ? await orgs() : (await serves(named)) ? [named] : []
+  for (const org of known) if ((await tenant(org, matches)).length) return org
 }
 /** What the guest has actually paid, derived from the ledger so a repeated event changes nothing. */
 async function settlePayments(tx: Tx, reservation: string) {
@@ -123,7 +122,7 @@ async function plan(event: Stripe.Event): Promise<Effect | undefined> {
       )
       // A refund can overtake its payment. Refusing it makes Stripe deliver it again later.
       if (!org) {
-        if (item.metadata.organization && orgs().includes(item.metadata.organization))
+        if (item.metadata.organization && (await serves(item.metadata.organization)))
           throw deny('Payment not recorded yet', 409)
         return
       }
