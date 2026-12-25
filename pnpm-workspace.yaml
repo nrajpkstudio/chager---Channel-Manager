@@ -1,5 +1,8 @@
 packages:
-  - apps/*
+  - apps/api
+  - apps/web
+  - apps/worker
+  - apps/mobile
   - packages/*
 onlyBuiltDependencies:
   - esbuild

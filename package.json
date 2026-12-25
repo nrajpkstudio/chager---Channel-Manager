@@ -9,12 +9,13 @@
     "migrate": "tsx packages/db/migrate.ts",
     "test": "vitest run --no-file-parallelism",
     "lint": "eslint apps packages tests scripts",
-    "verify:all": "tsc --noEmit && pnpm lint && pnpm test",
+    "verify:all": "pnpm typecheck && pnpm lint && pnpm test && pnpm --filter mobile test",
     "seed": "tsx scripts/seed.ts",
     "browser": "tsx scripts/browser.ts",
     "native": "bash scripts/install-native.sh && bash scripts/native.sh",
     "provision": "tsx scripts/provision.ts",
-    "db:setup": "pnpm native && pnpm migrate && pnpm seed"
+    "db:setup": "pnpm native && pnpm migrate && pnpm seed",
+    "typecheck": "tsc --noEmit && pnpm --filter mobile typecheck"
   },
   "dependencies": {
     "@aws-sdk/client-kms": "^3.950.0",

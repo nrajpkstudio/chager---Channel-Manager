@@ -1,0 +1,9 @@
+.expo/
+/android/
+/ios/
+expo-env.d.ts
+google-services.json
+*.jks
+*.p8
+*.p12
+*.mobileprovision

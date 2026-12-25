@@ -1,0 +1,19 @@
+{
+  "expo": {
+    "name": "Chager",
+    "slug": "chager-mobile",
+    "scheme": "chager",
+    "version": "1.0.0",
+    "platforms": ["ios", "android"],
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#FAFAFA",
+    "ios": {
+      "bundleIdentifier": "com.chager.mobile",
+      "infoPlist": {
+        "NSFaceIDUsageDescription": "Unlock your saved Chager session with Face ID."
+      }
+    },
+    "android": { "package": "com.chager.mobile" },
+    "plugins": ["expo-router", "expo-secure-store", "expo-local-authentication", "expo-notifications"]
+  }
+}

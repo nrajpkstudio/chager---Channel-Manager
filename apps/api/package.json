@@ -4,5 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "tsx main.ts"
+  },
+  "dependencies": {
+    "@chager/shared": "workspace:*"
   }
 }

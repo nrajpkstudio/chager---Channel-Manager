@@ -1,0 +1,191 @@
+import { fireEvent, screen, renderRouter, waitFor } from 'expo-router/testing-library'
+import * as Local from 'expo-local-authentication'
+import * as SecureStore from 'expo-secure-store'
+import type { Workspace } from '@chager/shared'
+import { origin } from '../src/client'
+
+jest.mock('../global.css', () => ({}))
+jest.mock('@gorhom/bottom-sheet', () => ({
+  __esModule: true,
+  ...jest.requireActual('@gorhom/bottom-sheet/mock'),
+}))
+jest.mock(
+  'react-native-safe-area-context',
+  () => jest.requireActual('react-native-safe-area-context/jest/mock').default,
+)
+jest.mock('@expo/vector-icons/Feather', () => 'Icon')
+jest.mock('expo-secure-store', () => ({
+  getItemAsync: jest.fn(),
+  setItemAsync: jest.fn(),
+  deleteItemAsync: jest.fn(),
+}))
+jest.mock('expo-local-authentication', () => ({
+  hasHardwareAsync: async () => true,
+  isEnrolledAsync: async () => true,
+  authenticateAsync: jest.fn(),
+}))
+const id = '11111111-1111-4111-8111-111111111111'
+const demo: Workspace = {
+  org: {
+    name: 'Harbor',
+    default_currency: 'USD',
+    today: '2026-05-03',
+    tax_percentage: '0',
+    tourism_fee: '0',
+    billing_status: 'active',
+  },
+  role: 'owner',
+  user: 'test',
+  local: true,
+  payments: false,
+  units: [
+    {
+      id,
+      number: '101',
+      clean: 'clean',
+      room: 'Suite',
+      type: id,
+      property: 'Quay',
+      city: 'Bath',
+      price: 180,
+      plan: id,
+    },
+  ],
+  bookings: [
+    {
+      id,
+      unit: id,
+      start: '2026-05-03',
+      end: '2026-05-04',
+      guest: 'Ada',
+      channel: 'Direct',
+      status: 'confirmed',
+      amount: 180,
+      currency: 'USD',
+    },
+  ],
+  messages: [
+    {
+      booking: id,
+      body: 'Hello',
+      sender: 'guest',
+      status: 'unread',
+      sent: '2026-05-03T04:00:00.000Z',
+      attachment: null,
+    },
+  ],
+  rates: [{ plan: id, day: '2026-05-04', price: 110, min: 2, cta: true, ctd: false, stop: false }],
+  channels: [{ id, name: 'Airbnb', provider: 'mock', status: 'active', rooms: 1, markup: 0 }],
+  logs: [],
+  health: { pending: 0, failed: 1, stamp: null },
+}
+const session = { token: 'saved', expires: Date.now() + 3600000 }
+const calls: unknown[] = []
+beforeEach(() => {
+  jest.clearAllMocks()
+  calls.length = 0
+  jest.mocked(SecureStore.getItemAsync).mockResolvedValue(null)
+  jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+    if (init?.body) calls.push(JSON.parse(String(init.body)))
+    const data = String(url).endsWith('/workspace')
+      ? demo
+      : String(url).endsWith('/login')
+        ? session
+        : { ok: true }
+    return new Response(JSON.stringify(data), { status: 200 })
+  })
+})
+afterEach(() => jest.restoreAllMocks())
+async function open() {
+  renderRouter('./app')
+  fireEvent.press(await screen.findByText('Open local demo'))
+  await screen.findByText('Today')
+}
+it('signs in, renders today and writes a housekeeping change with the bearer token', async () => {
+  await open()
+  expect(screen.getByText('Ada')).toBeTruthy()
+  expect(screen.getByText('Check-ins · 1')).toHaveStyle({ fontVariant: ['tabular-nums'] })
+  fireEvent.press(screen.getByLabelText('Dirty room 101'))
+  await waitFor(() => expect(calls).toContainEqual({ action: 'clean', id, value: 'dirty' }))
+  expect(global.fetch).toHaveBeenCalledWith(
+    origin + '/change',
+    expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer saved' }) }),
+  )
+})
+it('unlocks only after biometric success', async () => {
+  jest.mocked(SecureStore.getItemAsync).mockResolvedValue(JSON.stringify({ ...session, origin }))
+  jest
+    .mocked(Local.authenticateAsync)
+    .mockResolvedValueOnce({ success: false, error: 'user_cancel' })
+    .mockResolvedValueOnce({ success: true })
+  renderRouter('./app')
+  fireEvent.press(await screen.findByText('Unlock with biometrics'))
+  await screen.findByText(/Unlock cancelled/)
+  expect(global.fetch).not.toHaveBeenCalled()
+  fireEvent.press(screen.getByText('Unlock with biometrics'))
+  await screen.findByText('Today')
+})
+it('edits a night without changing arrival and departure restrictions', async () => {
+  await open()
+  fireEvent.press(screen.getByText('Calendar'))
+  fireEvent.press(await screen.findByLabelText('Quay 101 2026-05-04 Open'))
+  fireEvent.press(await screen.findByText('Rate +10'))
+  await waitFor(() =>
+    expect(calls).toContainEqual({
+      action: 'rate',
+      unit: id,
+      start: '2026-05-04',
+      end: '2026-05-05',
+      price: 120,
+      min: 2,
+      cta: true,
+      ctd: false,
+      stop: false,
+    }),
+  )
+})
+it('opens a direct guest thread and sends a template', async () => {
+  await open()
+  fireEvent.press(screen.getByText('Inbox'))
+  fireEvent.press(await screen.findByText('Hello'))
+  fireEvent.press(await screen.findByText('Arrival'))
+  await waitFor(() => expect(screen.getByText('Send')).toBeEnabled())
+  fireEvent.press(screen.getByText('Send'))
+  await waitFor(() =>
+    expect(calls).toContainEqual({ action: 'reply', id, body: expect.stringContaining('arrival time') }),
+  )
+})
+it('shows failed syncs and requests resync', async () => {
+  await open()
+  fireEvent.press(screen.getByText('Channels'))
+  await screen.findByText('1 failed sync')
+  fireEvent.press(screen.getByText('Resync all channels'))
+  await screen.findByText(/Resync requested/)
+  expect(calls).toContainEqual({ action: 'sync' })
+})
+it('uses secure storage for opt-in login and clears it on logout', async () => {
+  renderRouter('./app')
+  fireEvent.changeText(await screen.findByLabelText('User ID'), 'desk')
+  fireEvent.changeText(screen.getByLabelText('Password'), 'example password')
+  fireEvent.changeText(screen.getByLabelText('Authenticator code'), '123456')
+  fireEvent(await screen.findByLabelText('Use biometric unlock'), 'valueChange', true)
+  fireEvent.press(screen.getByText('Sign in'))
+  fireEvent.press(await screen.findByText('Sign out'))
+  await screen.findByText('Welcome back')
+  expect(calls[0]).toEqual({ user: 'desk', password: 'example password', code: '123456' })
+  expect(SecureStore.setItemAsync).toHaveBeenCalledWith(
+    'chager.session',
+    JSON.stringify({ ...session, origin }),
+    expect.anything(),
+  )
+  expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith('chager.session')
+})
+it('blocks a single vacant night in two taps', async () => {
+  await open()
+  fireEvent.press(screen.getByText('Calendar'))
+  fireEvent.press(await screen.findByLabelText('Quay 101 2026-05-04 Open'))
+  fireEvent.press(await screen.findByText('Block this night'))
+  await waitFor(() =>
+    expect(calls).toContainEqual({ action: 'block', unit: id, start: '2026-05-04', end: '2026-05-05' }),
+  )
+})
