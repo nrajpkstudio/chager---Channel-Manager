@@ -1,64 +1,12 @@
 import { paymentLink } from './payments'
 import { randomUUID } from 'node:crypto'
-import { z } from 'zod'
-import { assign, days, enqueue, prices, taxBreakdown } from '../../packages/ari-engine'
+import { changeSchema, canChange } from '@chager/shared'
+import { assign, shift, days, enqueue, prices, taxBreakdown } from '../../packages/ari-engine'
 import type { Tx } from '../../packages/db'
-import { deny, managers } from './auth'
-const date = z.iso.date(),
-  uuid = z.uuid(),
-  name = z.string().trim().min(1).max(120)
-const range = { unit: uuid, start: date, end: date }
-const input = z.discriminatedUnion('action', [
-  z.object({
-    action: z.literal('rate'),
-    ...range,
-    price: z.number().min(0).max(10000000),
-    min: z.number().int().min(1).max(365),
-    cta: z.boolean(),
-    ctd: z.boolean(),
-    stop: z.boolean(),
-  }),
-  z.object({ action: z.literal('book'), ...range, guest: name, email: z.email().optional() }),
-  z.object({ action: z.literal('block'), ...range }),
-  z.object({ action: z.literal('cancel'), id: uuid }),
-  z.object({ action: z.literal('extend'), id: uuid, end: date }),
-  z.object({ action: z.literal('sync') }),
-  z.object({
-    action: z.literal('property'),
-    property: name,
-    unit: name,
-    room: name,
-    price: z.number().positive(),
-    city: name,
-    address: name,
-    country: z.string().length(2),
-  }),
-  z.object({ action: z.literal('clean'), id: uuid, value: z.enum(['clean', 'dirty', 'inspecting']) }),
-  z.object({
-    action: z.literal('reply'),
-    id: uuid,
-    body: z.string().trim().min(1).max(3000),
-    attachment: z.url({ protocol: /^https$/ }).optional(),
-    scheduled: z.iso.datetime().optional(),
-  }),
-  z.object({ action: z.literal('payment'), id: uuid }),
-  z.object({ action: z.literal('read'), id: uuid }),
-  z.object({ action: z.literal('tax'), tax: z.number().min(0).max(100), fee: z.number().min(0) }),
-  z.object({ action: z.literal('markup'), id: uuid, percent: z.number().min(-99).max(999) }),
-  z.object({
-    action: z.literal('subscribe'),
-    subscription: z.object({
-      endpoint: z.url({
-        protocol: /^https$/,
-        hostname: /^(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|web\.push\.apple\.com)$/,
-      }),
-      keys: z.object({ auth: name, p256dh: z.string() }),
-    }),
-  }),
-])
+import { deny } from './auth'
 export async function snapshot(tx: Tx, user: string, role: string) {
   const org = await tx.one(
-    'select name,default_currency,tax_percentage,tourism_fee,billing_status from organizations',
+    'select name,default_currency,tax_percentage,tourism_fee,billing_status,(now() at time zone timezone)::date today from organizations',
   )
   const units = await tx.rows(
     `select u.id,u.unit_number number,u.housekeeping_status clean,t.name room,t.id type,p.name property,p.city,r.base_price::float price,r.id plan from units u join unit_types t on t.id=u.unit_type_id join properties p on p.id=t.property_id join rate_plans r on r.unit_type_id=t.id and r.is_default where u.status='active' order by p.name,u.unit_number`,
@@ -76,9 +24,14 @@ export async function snapshot(tx: Tx, user: string, role: string) {
     `select c.id,c.channel_code name,c.provider_code provider,c.status,count(m.id)::int rooms,coalesce(avg(markup_percentage),0)::float markup from channel_connections c left join channel_mappings m on c.id=m.channel_connection_id group by c.id order by name`,
   )
   const logs = await tx.rows(
-    'select direction,http_status code,latency_ms ms,created_at stamp from sync_audit_logs order by created_at desc limit 20',
+    'select channel_connection_id channel,direction,http_status code,latency_ms ms,created_at stamp from sync_audit_logs order by created_at desc limit 20',
   )
+  const health = await tx.one(`
+    select count(*) filter(where status in ('pending','processing','queued'))::int pending,
+      (count(*) filter(where status='failed') + (select count(*) from webhook_inbox where status='failed'))::int failed,
+      max(processed_at) filter(where status='completed') stamp from ari_outbox`)
   return {
+    health,
     org,
     user,
     role,
@@ -93,14 +46,8 @@ export async function snapshot(tx: Tx, user: string, role: string) {
   }
 }
 export async function mutate(tx: Tx, user: string, role: string, raw: unknown) {
-  const a = input.parse(raw)
-  const allowed: Record<string, string[]> = {
-    front_desk: ['read', 'reply', 'payment', 'book', 'extend', 'cancel', 'block', 'subscribe'],
-    revenue_manager: ['rate', 'markup', 'sync'],
-    housekeeping: ['clean'],
-  }
-  if (!managers.includes(role) && !allowed[role]?.includes(a.action))
-    throw deny('Insufficient access', 403)
+  const a = changeSchema.parse(raw)
+  if (!canChange(role, a.action)) throw deny('Insufficient access', 403)
   await tx.rows('insert into audit_events(actor,action,detail) values($1,$2,$3)', [
     user,
     a.action,
@@ -184,6 +131,34 @@ export async function mutate(tx: Tx, user: string, role: string, raw: unknown) {
       })
       if (!booked) return { error: 'These dates are already occupied' }
     }
+  } else if (a.action === 'unblock') {
+    // Only release the selected night, preserving both sides of a longer block.
+    const [block] = await tx.rows<{ type: string; start: string; end: string }>(
+      `select unit_type_id type,lower(stay_range) start,upper(stay_range) "end"
+       from reservations where id=$1 and status='blocked' and channel_code='Direct'
+       and stay_range @> $2::date for update`,
+      [a.id, a.day],
+    )
+    if (!block) throw deny('Block no longer available', 409)
+    const next = shift(a.day, 1)
+    if (block.start === a.day && next === block.end) {
+      await tx.rows("update reservations set status='cancelled',updated_at=now() where id=$1", [a.id])
+    } else {
+      const left = block.start < a.day
+      await tx.rows('update reservations set stay_range=daterange($2,$3),updated_at=now() where id=$1', [
+        a.id,
+        left ? block.start : next,
+        left ? a.day : block.end,
+      ])
+      if (left && next < block.end)
+        await tx.rows(
+          `insert into reservations(property_id,unit_type_id,assigned_unit_id,rate_plan_id,channel_code,status,stay_range,guest_first_name,total_amount,currency)
+         select property_id,unit_type_id,assigned_unit_id,rate_plan_id,channel_code,status,daterange($2,$3),guest_first_name,0,currency
+         from reservations where id=$1`,
+          [a.id, next, block.end],
+        )
+    }
+    await enqueue(tx, block.type, a.day, next, 'unblock')
   } else if (a.action === 'cancel' || a.action === 'extend') {
     const b = await tx.one<{ type: string; plan: string; start: string; end: string; channel: string }>(
       `select unit_type_id type,rate_plan_id plan,lower(stay_range) start,upper(stay_range) "end",channel_code channel from reservations where id=$1 and status in ('hold','confirmed','blocked') for update`,

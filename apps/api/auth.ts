@@ -1,3 +1,4 @@
+import { api, credentials } from '@chager/shared'
 import { z } from 'zod'
 import { scryptSync, timingSafeEqual } from 'node:crypto'
 import { TOTP, Secret } from 'otpauth'
@@ -6,16 +7,26 @@ import { tenant, demoOrg, type Tx } from '../../packages/db'
 import { secret, sign, verify } from '../../packages/security'
 export const local = process.env.NODE_ENV !== 'production' && !process.env.AUTH_USERS
 const key = secret('SESSION_KEY')
-const session = z.object({ org: z.uuid(), user: z.string(), expires: z.number() })
+const session = z.object({
+  org: z.uuid(),
+  user: z.string(),
+  expires: z.number(),
+  demo: z.boolean().optional(),
+})
 export function deny(message = 'Sign in required', statusCode = 401) {
   return Object.assign(Error(message), { statusCode })
 }
 export function identity(req: FastifyRequest) {
-  if (local) return { org: demoOrg, user: 'demo' }
-  const [body, mac] = req.headers.cookie?.match(/(?:^|; )chager=([^;]+)/)?.[1]?.split('.') ?? []
-  if (!body || !mac || !verify(key, body, mac)) throw deny()
+  const auth = req.headers.authorization
+  if (local && !auth) return { org: demoOrg, user: 'demo' }
+  const token =
+    auth !== undefined
+      ? auth.match(/^Bearer (\S+)$/i)?.[1]
+      : req.headers.cookie?.match(/(?:^|; )chager=([^;]+)/)?.[1]
+  const [body, mac, extra] = token?.split('.') ?? []
+  if (!body || !mac || extra !== undefined || !verify(key, body, mac)) throw deny()
   const value = session.parse(JSON.parse(Buffer.from(body, 'base64url').toString()))
-  if (value.expires < Date.now()) throw deny()
+  if (value.expires <= Date.now() || Boolean(value.demo) !== local) throw deny()
   return value
 }
 export async function authorized<T>(
@@ -39,10 +50,7 @@ const accounts = z.array(
 )
 export async function login(app: FastifyInstance) {
   const attempts = new Map<string, { count: number; reset: number }>()
-  app.post('/login', async (req, reply) => {
-    const input = z
-      .object({ user: z.string(), password: z.string().max(512), code: z.string().length(6) })
-      .parse(req.body)
+  function authenticate(input: z.infer<typeof credentials>) {
     const now = Date.now()
     const account = accounts
       .parse(JSON.parse(process.env.AUTH_USERS ?? '[]'))
@@ -58,16 +66,41 @@ export async function login(app: FastifyInstance) {
       otp.validate({ token: input.code, window: 1 }) === null
     )
       throw deny()
-    const body = Buffer.from(
-      JSON.stringify({ user: account.user, org: account.org, expires: now + 28800000 }),
-    ).toString('base64url')
+    return { user: account.user, org: account.org }
+  }
+  function issue(identity: { user: string; org: string; demo?: boolean }) {
+    const expires = Date.now() + 28800000
+    const body = Buffer.from(JSON.stringify({ ...identity, expires })).toString('base64url')
+    return { token: body + '.' + sign(key, body), expires }
+  }
+  app.post(api.login.path, async (req) => {
+    const input = api.login.input.parse(req.body)
+    if ('demo' in input) {
+      if (!local) throw deny()
+      return issue({ user: 'demo', org: demoOrg, demo: true })
+    }
+    return issue(authenticate(input))
+  })
+  app.post(api.push.path, async (req) => {
+    if (!req.headers.authorization) throw deny()
+    return authorized(req, async (tx, user) => {
+      const { token, platform, remove } = api.push.input.parse(req.body)
+      if (remove)
+        await tx.rows('delete from mobile_push_tokens where token=$1 and user_id=$2', [token, user])
+      else
+        await tx.rows(
+          `insert into mobile_push_tokens(user_id,token,platform) values($1,$2,$3)
+         on conflict(organization_id,token) do update set user_id=excluded.user_id,platform=excluded.platform,updated_at=now()`,
+          [user, token, platform],
+        )
+      return { ok: true }
+    })
+  })
+  app.post('/login', async (req, reply) => {
+    const { token } = issue(authenticate(credentials.parse(req.body)))
     reply.header(
       'Set-Cookie',
-      'chager=' +
-        body +
-        '.' +
-        sign(key, body) +
-        '; Secure; HttpOnly; SameSite=Lax; Max-Age=28800; Path=/',
+      'chager=' + token + '; Secure; HttpOnly; SameSite=Lax; Max-Age=28800; Path=/',
     )
     return { ok: true }
   })

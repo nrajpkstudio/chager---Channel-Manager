@@ -1,6 +1,23 @@
 {
   "tasks": {
-    "dev": { "cache": false, "persistent": true, "passThroughEnv": ["*"] },
-    "build": { "dependsOn": ["^build"], "outputs": [".next/**", "!.next/cache/**"] }
+    "dev": {
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": ["*"]
+    },
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": [".next/**", "!.next/cache/**"]
+    },
+    "mobile#build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**"],
+      "env": ["EXPO_PUBLIC_*", "GOOGLE_SERVICES_JSON"]
+    },
+    "mobile#dev": {
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": ["*"]
+    }
   }
 }

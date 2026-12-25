@@ -11,5 +11,5 @@
     "resolveJsonModule": true
   },
   "include": ["apps/**/*.ts", "apps/**/*.tsx", "packages/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts"],
-  "exclude": ["node_modules", "**/.next", "**/node_modules"]
+  "exclude": ["apps/mobile", "node_modules", "**/.next", "**/node_modules"]
 }
