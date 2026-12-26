@@ -19,6 +19,7 @@ import icon from '../assets/icon.png'
 import { Button, fieldStyle } from './ui'
 import { signIn, signOut, signUpOffer, errorText, origin } from './client'
 import { disablePush } from './push'
+import { PolicyLinks } from './policy'
 
 const key = 'guestfrom.session'
 const Auth = createContext<{
@@ -83,17 +84,13 @@ export function LoginScreen() {
     [saved, hasSaved] = useState(false)
   const [busy, loading] = useState(false),
     [error, report] = useState(''),
-    [links, offer] = useState<{ label: string; url: string }[]>([])
+    [reset, offer] = useState<string | null>(null)
   useEffect(() => {
-    // Without an answer there are simply no extra buttons. Signing in still works.
+    // Without an answer there is simply no reset button. Signing in still works.
+    // Sign-up stays on the website: Apple requires in-app account deletion from apps that offer it.
     signUpOffer()
-      .then(({ open, url, reset }) =>
-        offer([
-          ...(reset ? [{ label: 'Forgot your password?', url: reset }] : []),
-          ...(open ? [{ label: 'Create your account', url }] : []),
-        ]),
-      )
-      .catch(() => offer([]))
+      .then((answer) => offer(answer.reset))
+      .catch(() => offer(null))
   }, [])
   useEffect(() => {
     void Promise.all([
@@ -227,16 +224,16 @@ export function LoginScreen() {
           disabled={busy || !user.trim() || !password || !/^\d{6}$/.test(code)}
           onPress={() => void enter({ user: user.trim(), password, code })}
         />
-        {links.map(({ label, url }) => (
+        {reset && (
           <Button
-            key={label}
             quiet
-            label={label}
+            label="Forgot your password?"
             onPress={() =>
-              void Linking.openURL(url).catch(() => report('Open ' + url + ' in your browser.'))
+              void Linking.openURL(reset).catch(() => report('Open ' + reset + ' in your browser.'))
             }
           />
-        ))}
+        )}
+        <PolicyLinks />
       </ScrollView>
     </KeyboardAvoidingView>
   )

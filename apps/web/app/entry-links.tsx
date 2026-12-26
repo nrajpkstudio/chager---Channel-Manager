@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { api } from './model'
+import { PolicyLinks } from './legal'
 type Offer = { open: boolean; reset: string | null }
 /** Shown under the sign-in form. Each link appears only while the server offers it. */
 export function EntryLinks() {
@@ -22,6 +23,7 @@ export function EntryLinks() {
           New to Guestfrom? <a href="/signup">Create your account</a>
         </p>
       )}
+      <PolicyLinks />
     </>
   )
 }

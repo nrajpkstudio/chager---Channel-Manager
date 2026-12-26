@@ -76,6 +76,8 @@ xcodebuild archive -workspace ios/Guestfrom.xcworkspace -scheme Guestfrom -confi
 
 Then upload it from Xcode's Organizer. Raise `ios.buildNumber` in `app.json` for every upload.
 
+The app does not offer sign-up, only sign-in and password reset. Apple requires in-app account deletion from any app that lets people create an account.
+
 ### Required settings
 
 | Setting                                      | Meaning                                                                                                                                                                                                                                                                                |

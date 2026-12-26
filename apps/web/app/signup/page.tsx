@@ -2,6 +2,7 @@
 import Link from 'next/link'
 import { useEffect, useState, type FormEvent } from 'react'
 import { api } from '../model'
+import { PolicyLinks } from '../legal'
 import { Setup } from '../setup'
 type Offer = { open: boolean; currencies: { code: string; name: string }[] }
 export default function SignUp() {
@@ -90,6 +91,7 @@ export default function SignUp() {
         <p>
           Already have an account? <Link href="/">Sign in</Link>
         </p>
+        <PolicyLinks />
       </form>
     </main>
   )

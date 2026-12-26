@@ -5,6 +5,7 @@ import { useAuth } from '../../src/session'
 import { useWorkspace } from '../../src/workspace'
 import { tabular, Button, Card, Heading, Pill, Section, dateLabel } from '../../src/ui'
 import { Health } from '../../src/health'
+import { PolicyLinks } from '../../src/policy'
 
 function Agenda({ title, stays }: { title: string; stays: Stay[] }) {
   const { data } = useWorkspace()
@@ -152,6 +153,7 @@ export default function Today() {
           </>
         }
         ListEmptyComponent={<Text className="text-muted px-5">No active rooms</Text>}
+        ListFooterComponent={<PolicyLinks />}
         renderItem={({ item }) => (
           <View className="px-5 mb-3">
             <Turnover unit={item} />

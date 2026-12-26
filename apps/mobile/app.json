@@ -10,6 +10,7 @@
     "backgroundColor": "#FAFAFA",
     "ios": {
       "bundleIdentifier": "com.guestfrom.mobile",
+      "buildNumber": "2",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "NSFaceIDUsageDescription": "Unlock your saved Guestfrom session with Face ID."
