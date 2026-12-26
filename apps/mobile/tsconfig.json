@@ -1,12 +1,9 @@
 {
   "extends": "expo/tsconfig.base",
-  "compilerOptions": { "strict": true, "noEmit": true, "types": ["react", "jest", "node"] },
-  "include": [
-    "app.config.ts",
-    "app/**/*.tsx",
-    "src/**/*",
-    "tests/**/*",
-    "nativewind-env.d.ts",
-    ".expo/types/**/*.ts"
-  ]
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "types": ["react", "jest", "node"]
+  },
+  "include": ["app.config.ts", "app/**/*.tsx", "src/**/*", "tests/**/*", "nativewind-env.d.ts"]
 }

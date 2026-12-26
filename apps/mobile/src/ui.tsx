@@ -71,10 +71,11 @@ export function Button({
       onPress={onPress}
       className={
         quiet
-          ? 'bg-mist rounded-xl items-center justify-center px-4 flex-row gap-2'
-          : 'bg-teal rounded-xl items-center justify-center px-4 flex-row gap-2'
+          ? 'bg-mist rounded-xl items-center justify-center px-4 flex-row gap-2 active:opacity-75'
+          : 'bg-teal rounded-xl items-center justify-center px-4 flex-row gap-2 active:opacity-75'
       }
-      style={({ pressed }) => ({ minHeight: 46, opacity: disabled ? 0.48 : pressed ? 0.76 : 1 })}
+      // NativeWind drops a style function when className is set, so this has to be a plain object.
+      style={{ minHeight: 46, ...(disabled && { opacity: 0.48 }) }}
     >
       {icon && <Feather size={17} color={quiet ? '#12675D' : 'white'} name={icon} />}
       <Text className={quiet ? 'text-teal font-semibold' : 'text-white font-semibold'}>{label}</Text>

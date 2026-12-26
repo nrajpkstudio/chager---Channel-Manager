@@ -24,7 +24,7 @@ try {
   assert.equal((await response.json()).local, true, 'Browser smoke requires local simulator')
   await page.goto(origin)
   await page.locator('.stay').first().waitFor()
-  await page.screenshot({ path: '/tmp/chager-calendar.png' })
+  await page.screenshot({ path: '/tmp/guestfrom-calendar.png' })
   await page.keyboard.press('Meta+k')
   await page.getByPlaceholder('Find units, guests or actions…').fill('Marina')
   await page.locator('.drawer .list').first().waitFor()
@@ -78,7 +78,7 @@ try {
   await page.locator('.chat').waitFor()
   await click('Luggage')
   assert.match(await page.locator('textarea').inputValue(), /luggage/)
-  await page.screenshot({ path: '/tmp/chager-inbox.png' })
+  await page.screenshot({ path: '/tmp/guestfrom-inbox.png' })
   await page.locator('nav').getByText('Reservations').click()
   await click('Arrivals')
   await page.locator('nav').getByText('Properties & Rates').click()
@@ -101,7 +101,7 @@ try {
   await page.locator('nav').getByText('Calendar').click()
   await page.locator('.mobile .list').first().waitFor()
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
-  await page.screenshot({ path: '/tmp/chager-mobile.png' })
+  await page.screenshot({ path: '/tmp/guestfrom-mobile.png' })
   await click('Menu')
   await page.locator('nav').getByText('Inbox').click()
   await page.locator('.conversation').first().click()
@@ -118,7 +118,7 @@ try {
       .innerText()
       .then((t) => t.slice(-300)),
   )
-  await page.screenshot({ path: '/tmp/chager-error.png' })
+  await page.screenshot({ path: '/tmp/guestfrom-error.png' })
   throw e
 } finally {
   await browser.close()

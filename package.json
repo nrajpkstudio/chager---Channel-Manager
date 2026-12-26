@@ -1,5 +1,5 @@
 {
-  "name": "chager",
+  "name": "guestfrom",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.30.3",
@@ -20,13 +20,17 @@
   "dependencies": {
     "@aws-sdk/client-kms": "^3.950.0",
     "@opentelemetry/api": "^1.9.0",
-    "@opentelemetry/sdk-node": "^0.211.0",
+    "@opentelemetry/sdk-node": "^0.220.0",
     "bullmq": "^5.63.0",
     "decimal.js": "^10.6.0",
     "drizzle-orm": "^0.45.1",
     "fastify": "^5.7.0",
+    "ioredis": "5.11.1",
+    "oci-common": "^2.150.1",
+    "oci-keymanagement": "^2.150.1",
     "otpauth": "^9.4.1",
     "pg": "^8.16.3",
+    "rrule": "^2.8.1",
     "stripe": "^20.2.0",
     "web-push": "^3.6.7",
     "zod": "^4.2.1"
@@ -37,6 +41,7 @@
     "@types/pg": "^8",
     "@types/web-push": "^3",
     "drizzle-kit": "^0.31.8",
+    "esbuild": "0.28.2",
     "eslint": "^9",
     "playwright": "^1.57.0",
     "prettier": "^3.7.4",

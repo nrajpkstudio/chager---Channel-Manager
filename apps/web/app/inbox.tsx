@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { Send, Paperclip, ChevronLeft, Clock, Info } from 'lucide-react'
-import { Badge, fmt, amount, today, type Data, type Save, type Stay } from './model'
+import { Badge, fmt, amount, type Data, type Save, type Stay } from './model'
 export function Inbox({ data, save, show }: { data: Data; save: Save; show: (b: Stay) => void }) {
   const [selected, set] = useState(''),
     [filter, filterBy] = useState('All'),
@@ -22,7 +22,7 @@ export function Inbox({ data, save, show }: { data: Data; save: Save; show: (b: 
     ({ b, last, unread }) =>
       filter === 'All' ||
       (filter === 'Unread' && unread) ||
-      (filter === 'Arriving' && b.start === today()) ||
+      (filter === 'Arriving' && b.start === data.org.today) ||
       (filter === 'Needs reply' && last.sender === 'guest'),
   )
   const thread = conversations.find((c) => c.b.id === selected) ?? list[0]
@@ -167,16 +167,23 @@ export function Inbox({ data, save, show }: { data: Data; save: Save; show: (b: 
               {fmt(stay.start)} – {fmt(stay.end)}
             </p>
             <p>
-              {unit?.property}
-              <br />
-              {unit?.room} · {unit?.number}
+              {unit ? (
+                <>
+                  {unit.property}
+                  <br />
+                  {unit.room} · {unit.number}
+                </>
+              ) : (
+                'No room assigned'
+              )}
             </p>
-            <p>Housekeeping · {unit?.clean}</p>
+            {unit && <p>Housekeeping · {unit.clean}</p>}
             <p>Total · {amount(stay.amount, stay.currency)}</p>
+            {stay.paid > 0 && <p>Paid · {amount(stay.paid, stay.currency)}</p>}
             <button className="outline" onClick={() => show(stay)}>
               View reservation
             </button>
-            {data.payments && (
+            {data.payments && stay.paid < stay.amount && (
               <button
                 className="outline"
                 onClick={() => save({ action: 'payment', id: stay.id }, false)}

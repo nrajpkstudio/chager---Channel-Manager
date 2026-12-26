@@ -1,0 +1,13 @@
+
+# --- guestfrom.app (Next.js on 127.0.0.1:3200, API behind /api, systemd units guestfrom-*) ---
+guestfrom.app {
+  encode zstd gzip
+  header -Server
+  request_body {
+    max_size 2MiB
+  }
+  reverse_proxy 127.0.0.1:3200
+}
+www.guestfrom.app {
+  redir https://guestfrom.app{uri} permanent
+}

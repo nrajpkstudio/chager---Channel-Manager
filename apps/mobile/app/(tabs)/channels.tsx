@@ -30,7 +30,7 @@ export default function Channels() {
                 </Text>
               </View>
               <Text style={tabular} className="text-ink text-base">
-                {channel.rooms} mappings · {channel.provider}
+                {channel.rooms} room types · {channel.provider === 'mock' ? 'Sample channel' : 'Channex'}
               </Text>
               {last && (
                 <Text style={tabular} className="text-muted">

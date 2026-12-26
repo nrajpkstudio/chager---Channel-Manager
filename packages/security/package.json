@@ -1,5 +1,5 @@
 {
-  "name": "@chager/security",
+  "name": "@guestfrom/security",
   "private": true,
   "type": "module",
   "exports": "./index.ts"

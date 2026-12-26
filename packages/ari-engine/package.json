@@ -1,5 +1,5 @@
 {
-  "name": "@chager/ari-engine",
+  "name": "@guestfrom/ari-engine",
   "private": true,
   "type": "module",
   "exports": "./index.ts"

@@ -6,7 +6,7 @@ import BottomSheet, {
   BottomSheetTextInput,
 } from '@gorhom/bottom-sheet'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
-import type { Rate, Stay, Unit } from '@chager/shared'
+import type { Rate, Stay, Unit } from '@guestfrom/shared'
 import { useWorkspace } from '../../src/workspace'
 import { tabular, Button, Heading, dateLabel, fieldStyle, hair, shift } from '../../src/ui'
 
@@ -17,7 +17,7 @@ const width = 84,
 export function Editor({ selection, close }: { selection: Selection; close: () => void }) {
   const { unit, day, rate, stay } = selection
   const { save, can, busy, data } = useWorkspace()
-  const [price, setPrice] = useState(String(rate?.price ?? unit.price)),
+  const [price, setPrice] = useState(String(rate?.price ?? unit.price ?? '')),
     [min, setMin] = useState(String(rate?.min ?? 1))
   const range = { unit: unit.id, start: day, end: shift(day, 1) }
   const valid =

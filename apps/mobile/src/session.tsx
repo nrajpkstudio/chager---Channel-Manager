@@ -2,7 +2,9 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import {
   Alert,
   AppState,
+  Image,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   ScrollView,
   Switch,
@@ -12,13 +14,14 @@ import {
 } from 'react-native'
 import * as Local from 'expo-local-authentication'
 import * as SecureStore from 'expo-secure-store'
-import { mobileSession, type Login, type Session } from '@chager/shared'
-import Feather from '@expo/vector-icons/Feather'
+import { mobileSession, type Login, type Session } from '@guestfrom/shared'
+import icon from '../assets/icon.png'
 import { Button, fieldStyle } from './ui'
-import { signIn, errorText, origin } from './client'
+import { signIn, signOut, signUpOffer, errorText, origin } from './client'
 import { disablePush } from './push'
+import { PolicyLinks } from './policy'
 
-const key = 'chager.session'
+const key = 'guestfrom.session'
 const Auth = createContext<{
   session: Session | null
   start: (s: Session, lock: boolean) => void
@@ -43,12 +46,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       SecureStore.deleteItemAsync(key + '.enabled'),
     ]).catch(() => Alert.alert('Unable to clear the secure store.'))
     if (session)
-      void disablePush(session.token).catch(() =>
-        Alert.alert(
-          'Signed out',
-          'Could not unregister this device. Turn off notifications in device settings.',
-        ),
-      )
+      void disablePush(session.token)
+        .catch(() =>
+          Alert.alert(
+            'Signed out',
+            'Could not unregister this device. Turn off notifications in device settings.',
+          ),
+        )
+        // Last, because unregistering still needs the session. An expired one is already over.
+        .then(() => signOut(session.token))
+        .catch(() => undefined)
   }
   useEffect(() => {
     if (!session) return
@@ -76,7 +83,15 @@ export function LoginScreen() {
     [remember, setRemember] = useState(false),
     [saved, hasSaved] = useState(false)
   const [busy, loading] = useState(false),
-    [error, report] = useState('')
+    [error, report] = useState(''),
+    [reset, offer] = useState<string | null>(null)
+  useEffect(() => {
+    // Without an answer there is simply no reset button. Signing in still works.
+    // Sign-up stays on the website: Apple requires in-app account deletion from apps that offer it.
+    signUpOffer()
+      .then((answer) => offer(answer.reset))
+      .catch(() => offer(null))
+  }, [])
   useEffect(() => {
     void Promise.all([
       Local.hasHardwareAsync(),
@@ -95,7 +110,7 @@ export function LoginScreen() {
     try {
       if (!input) {
         const auth = await Local.authenticateAsync({
-          promptMessage: 'Unlock Chager',
+          promptMessage: 'Unlock Guestfrom',
           disableDeviceFallback: true,
           biometricsSecurityLevel: 'strong',
         })
@@ -145,10 +160,8 @@ export function LoginScreen() {
         keyboardShouldPersistTaps="handled"
       >
         <View className="flex-row items-center gap-2 mb-5">
-          <View className="rounded-2xl p-3 bg-teal">
-            <Feather name="key" size={22} color="white" />
-          </View>
-          <Text className="text-2xl font-semibold text-ink">Chager</Text>
+          <Image source={icon} style={{ width: 48, height: 48, borderRadius: 12 }} />
+          <Text className="text-2xl font-semibold text-ink">Guestfrom</Text>
         </View>
         <Text accessibilityRole="header" className="text-4xl font-semibold text-ink tracking-tight">
           Welcome back
@@ -164,8 +177,8 @@ export function LoginScreen() {
           />
         )}
         <TextInput
-          accessibilityLabel="User ID"
-          placeholder="User ID"
+          accessibilityLabel="Email or user name"
+          placeholder="Email or user name"
           autoCapitalize="none"
           autoCorrect={false}
           autoComplete="username"
@@ -211,14 +224,16 @@ export function LoginScreen() {
           disabled={busy || !user.trim() || !password || !/^\d{6}$/.test(code)}
           onPress={() => void enter({ user: user.trim(), password, code })}
         />
-        {__DEV__ && (
+        {reset && (
           <Button
             quiet
-            disabled={busy}
-            label="Open local demo"
-            onPress={() => void enter({ demo: true })}
+            label="Forgot your password?"
+            onPress={() =>
+              void Linking.openURL(reset).catch(() => report('Open ' + reset + ' in your browser.'))
+            }
           />
         )}
+        <PolicyLinks />
       </ScrollView>
     </KeyboardAvoidingView>
   )

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-root=${CHAGER_NATIVE_HOME:-/workspace/.bin}
+root=${GUESTFROM_NATIVE_HOME:-/workspace/.bin}
 export PATH="$root/pg/bin:$root:$PATH"
 if ! pg_isready -q -h localhost -p 5432; then
  if [ -x /etc/init.d/postgresql ]; then service postgresql start

@@ -2,7 +2,10 @@ import { tenant, demoOrg, pool } from '../packages/db'
 import { assign, shift } from '../packages/ari-engine'
 import { encrypt } from '../packages/security'
 import { randomUUID } from 'node:crypto'
-if (process.env.NODE_ENV === 'production') throw Error('Demo data is local only')
+if (process.env.NODE_ENV === 'production') throw Error('Sample data is local only')
+// SEED_ORG fills an existing, empty workspace instead of creating the development one.
+const target = process.env.SEED_ORG,
+  org = target ?? demoOrg
 const day = new Date().toISOString().slice(0, 10)
 const names = [
   'Amelia Chen',
@@ -41,15 +44,22 @@ const questions = [
   'Is there a good coffee shop nearby?',
   'What time is checkout tomorrow?',
 ]
-await tenant(demoOrg, async (tx) => {
-  if ((await tx.rows('select id from organizations')).length) return
-  await tx.rows("insert into organizations(id,slug,name) values($1,'shoreline','Shoreline Stays')", [
-    demoOrg,
-  ])
-  await tx.rows("insert into organization_members(user_id,role) values('demo','owner')")
+await tenant(org, async (tx) => {
+  const exists = (await tx.rows('select id from organizations')).length > 0
+  if (target) {
+    if (!exists) throw Error('SEED_ORG does not exist')
+    if ((await tx.rows('select id from properties limit 1')).length)
+      throw Error('SEED_ORG already has properties, so nothing was added')
+  } else {
+    if (exists) return
+    await tx.rows("insert into organizations(id,slug,name) values($1,'shoreline','Shoreline Stays')", [
+      org,
+    ])
+    await tx.rows("insert into organization_members(user_id,role) values('demo','owner')")
+  }
   const connections: string[] = []
   for (const name of channels.slice(0, 2)) {
-    const credentials = await encrypt({ token: randomUUID() }, demoOrg + ':' + name)
+    const credentials = await encrypt({ token: randomUUID() }, org + ':' + name)
     const { id } = await tx.one<{ id: string }>(
       "insert into channel_connections(provider_code,channel_code,encrypted_credentials,kms_key_id) values('mock',$1,$2,$3) returning id",
       [name, credentials, credentials.keyId],

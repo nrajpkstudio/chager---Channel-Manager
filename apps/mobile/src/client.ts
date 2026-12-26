@@ -1,4 +1,4 @@
-import { api, type Change, type Login, type PushRegistration } from '@chager/shared'
+import { api, type Change, type Login, type PushRegistration } from '@guestfrom/shared'
 import { Platform } from 'react-native'
 
 export const origin = (
@@ -20,7 +20,7 @@ async function request<T>(
       credentials: 'omit',
       signal: controller.signal,
       headers: {
-        'x-chager': '1',
+        'x-guestfrom': '1',
         ...(body ? { 'Content-Type': 'application/json' } : {}),
         ...(token ? { Authorization: 'Bearer ' + token } : {}),
       },
@@ -43,9 +43,11 @@ async function request<T>(
   }
 }
 export const signIn = (input: Login) => request(api.login, undefined, input)
+export const signUpOffer = () => request(api.signup)
 export const loadWorkspace = (token: string) => request(api.workspace, token)
 export const update = (token: string, input: Change) => request(api.change, token, input)
 export const register = (token: string, input: PushRegistration) => request(api.push, token, input)
+export const signOut = (token: string) => request(api.logout, token, {})
 export function errorText(error: unknown) {
   if (error instanceof Error && error.name !== 'ZodError' && error.name !== 'SyntaxError')
     return error.message

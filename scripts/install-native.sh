@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-root=${CHAGER_NATIVE_HOME:-/workspace/.bin}
+root=${GUESTFROM_NATIVE_HOME:-/workspace/.bin}
 mkdir -p "$root"
 export PATH="$root/pg/bin:$root:$PATH"
 work=$(mktemp -d)

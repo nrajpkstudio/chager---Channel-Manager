@@ -2,30 +2,12 @@ import { useMemo, useState } from 'react'
 import { FlatList, Pressable, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { router } from 'expo-router'
-import type { Message } from '@chager/shared'
+import type { Message } from '@guestfrom/shared'
 import { useWorkspace } from '../../src/workspace'
-import { useAuth } from '../../src/session'
 import { tabular, Button, Card, Heading, Pill, timeLabel } from '../../src/ui'
-import { enablePush } from '../../src/push'
-import { errorText } from '../../src/client'
 export default function Inbox() {
-  const { session } = useAuth()
   const { data, refresh, refreshing, save, can, offline } = useWorkspace()
-  const [push, setPush] = useState(''),
-    [asking, request] = useState(false),
-    [unreadOnly, filter] = useState(false)
-  async function subscribe() {
-    if (!session) return
-    request(true)
-    try {
-      await enablePush(session.token)
-      setPush('Device registered for notifications.')
-    } catch (e) {
-      setPush(errorText(e))
-    } finally {
-      request(false)
-    }
-  }
+  const [unreadOnly, filter] = useState(false)
   const threads = useMemo(() => {
     const latest = new Map<string, Message>()
     const unread = new Set<string>()
@@ -44,16 +26,8 @@ export default function Inbox() {
   }, [data, unreadOnly])
   return (
     <SafeAreaView edges={['top']} className="flex-1 bg-canvas">
-      <Heading
-        title="Inbox"
-        kicker="Guest messages"
-        action={<Button quiet icon="bell" label="Alerts" disabled={asking} onPress={subscribe} />}
-      />
-      {push && (
-        <Text accessibilityLiveRegion="polite" className="text-muted px-5 pb-3">
-          {push}
-        </Text>
-      )}
+      {/* Alerts stay out until the server can send them: see enablePush in src/push.ts. */}
+      <Heading title="Inbox" kicker="Guest messages" />
       {offline && <Text className="text-clay px-5">Offline · Showing last update</Text>}
       <View className="flex-row px-5 gap-2 mb-4">
         <Button label="All threads" quiet={unreadOnly} onPress={() => filter(false)} />

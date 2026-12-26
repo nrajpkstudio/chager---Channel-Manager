@@ -9,7 +9,7 @@ import {
 } from 'react'
 import { ActivityIndicator, Alert, AppState, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { canChange, type Workspace, type Change } from '@chager/shared'
+import { canChange, type Workspace, type Change } from '@guestfrom/shared'
 import { loadWorkspace, update, errorText, Unauthorized } from './client'
 import { useAuth } from './session'
 import { Button } from './ui'

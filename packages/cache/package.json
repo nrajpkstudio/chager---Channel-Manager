@@ -1,0 +1,6 @@
+{
+  "name": "@guestfrom/cache",
+  "private": true,
+  "type": "module",
+  "exports": "./index.ts"
+}

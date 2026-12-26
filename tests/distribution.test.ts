@@ -2,14 +2,14 @@ import { it, expect, vi } from 'vitest'
 import Fastify from 'fastify'
 import { fixture } from './fixture'
 import { tenant } from '../packages/db'
-import { encrypt, sign } from '../packages/security'
-import { hooks, hookKey } from '../apps/api/hooks'
+import { encrypt, hookKey, sign } from '../packages/security'
+import { hooks } from '../apps/api/hooks'
 import { distribution } from '../apps/worker/sync'
 import { processInbox } from '../apps/worker/inbox'
 import { MockOTA, Channex, normalize } from '../packages/adapters'
 import { enqueue } from '../packages/ari-engine'
 it('accepts signed events within 50ms, deduplicates, processes and pushes one coalesced delta per tenant', async () => {
-  const f = await fixture(),
+  const f = await fixture(2),
     mock = new MockOTA(),
     dist = distribution(f.org, { mock })
   const app = Fastify()
@@ -49,15 +49,16 @@ it('accepts signed events within 50ms, deduplicates, processes and pushes one co
         },
       ],
     })
+    const stamp = String(Date.now())
     const send = (sig: string) =>
       fetch(address + '/hooks/' + f.org + '/mock', {
         method: 'POST',
         body,
-        headers: { 'content-type': 'application/json', 'x-signature': sig },
+        headers: { 'content-type': 'application/json', 'x-timestamp': stamp, 'x-signature': sig },
       })
     expect((await send('bad')).status).toBe(401)
     for (const accepted of [true, false]) {
-      const sig = sign(hookKey(f.org, 'mock'), body),
+      const sig = sign(hookKey(f.org, 'mock'), stamp + '.' + body),
         before = performance.now()
       const res = await send(sig)
       expect(res.status).toBe(200)
@@ -83,7 +84,9 @@ it('accepts signed events within 50ms, deduplicates, processes and pushes one co
       { timeout: 5000 },
     )
     expect(mock.pushes.size).toBe(1)
-    expect([...mock.pushes.values()][0].map((d) => d.availability)).toEqual([0, 0, 1])
+    expect(
+      [...mock.pushes.values()][0].filter((d) => d.skip !== 'rooms').map((d) => d.availability),
+    ).toEqual([1, 1, 2])
     expect(await dist.poll()).toBe(0)
     expect(await tenant(f.org, (tx) => tx.rows('select http_status from sync_audit_logs'))).toEqual([
       { http_status: 200 },

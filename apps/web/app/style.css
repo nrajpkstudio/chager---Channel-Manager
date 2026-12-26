@@ -591,9 +591,60 @@ main {
 .list > svg:last-child {
   color: var(--muted);
 }
+/* Signing in to a channel happens in here, and needs room. */
+.drawer:has(iframe) {
+  width: min(1180px, 100%);
+  display: flex;
+  flex-direction: column;
+}
+.drawer iframe {
+  flex: 1;
+  min-height: 480px;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.roomtype {
+  margin: 10px 0 18px;
+}
+.roomtype .list + .list {
+  padding: 11px 4px 11px 18px;
+}
+.roomtype .list > span {
+  flex: 1;
+}
+.roomtype > button:last-child {
+  color: var(--accent);
+  font-size: 13px;
+  padding: 11px 4px 11px 18px;
+}
+fieldset {
+  border: 0;
+  border-top: 1px solid var(--line);
+  padding: 4px 0 0;
+  margin: 18px 0;
+}
+legend {
+  width: 100%;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 0 8px 0 0;
+}
 .records {
   margin-top: 22px;
   padding: 0 16px;
+}
+.notices {
+  margin-bottom: 22px;
+  padding: 0 16px;
+}
+.rooms {
+  padding: 0 16px;
+}
+.rooms select {
+  width: 150px;
+  flex: none;
 }
 .records .list {
   display: grid;
@@ -695,6 +746,67 @@ input[type='checkbox'] {
   margin: 15vh auto;
   display: grid;
   gap: 18px;
+}
+.login h1::before {
+  content: '';
+  display: block;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 16px;
+  background: url(/mark.svg) center/cover;
+}
+.login svg {
+  width: 176px;
+  height: 176px;
+  margin: auto;
+}
+.first {
+  display: grid;
+  gap: 14px;
+  justify-items: center;
+  padding: 12vh 22px;
+  text-align: center;
+}
+.login label {
+  margin: 0;
+}
+.login a {
+  color: var(--accent);
+}
+.prose {
+  max-width: 680px;
+  padding-block: 48px;
+  font-size: 16px;
+  line-height: 1.65;
+}
+.prose h2 {
+  margin: 36px 0 8px;
+}
+.prose p,
+.prose ul {
+  margin: 12px 0;
+  color: #374151;
+}
+.prose ul {
+  padding-left: 22px;
+}
+.prose li {
+  margin: 8px 0;
+}
+.prose a {
+  color: var(--accent);
+}
+.login code {
+  display: block;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+.team {
+  margin: 28px 0;
+}
+.team .list > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .toast {
   position: fixed;

@@ -6,7 +6,7 @@ import { processInbox } from '../apps/worker/inbox'
 import { encrypt } from '../packages/security'
 import { randomUUID } from 'node:crypto'
 
-it('keeps booking identity across alterations and rolls conflicts back with a durable alert', async () => {
+it('keeps booking identity across alterations and keeps a conflicting change as overbooked with an alert', async () => {
   const f = await fixture()
   try {
     const creds = await encrypt({ token: 'test' }, f.org + ':Airbnb')
@@ -50,8 +50,8 @@ it('keeps booking identity across alterations and rolls conflicts back with a du
       )
       expect(await processInbox(f.org)).toBe(true)
       return tenant(f.org, (tx) =>
-        tx.one<{ id: string; departure: string; status: string }>(
-          "select id,upper(stay_range) departure,status from reservations where external_reservation_id='reference'",
+        tx.one<{ id: string; departure: string; status: string; unit: string | null }>(
+          "select id,upper(stay_range) departure,status,assigned_unit_id unit from reservations where external_reservation_id='reference'",
         ),
       )
     }
@@ -59,11 +59,23 @@ it('keeps booking identity across alterations and rolls conflicts back with a du
     const second = await incoming('2030-01-04', 'modified')
     expect(second.id).toBe(first.id)
     expect(second.departure).toBe('2030-01-04')
-    expect(await incoming('2030-01-07', 'modified')).toEqual(second)
+    // The channel has already accepted the longer stay, so it is kept without a room rather than dropped.
+    expect(await incoming('2030-01-07', 'modified')).toEqual({
+      id: first.id,
+      departure: '2030-01-07',
+      status: 'overbooked',
+      unit: null,
+    })
+    expect(
+      await tenant(f.org, (t) => t.rows('select kind from staff_alerts where acknowledged_at is null')),
+    ).toEqual([{ kind: 'overbooked' }])
     expect(
       await tenant(f.org, (t) => t.rows("select id from ari_outbox where reason='capacity_conflict'")),
     ).toHaveLength(1)
     expect((await incoming('2030-01-04', 'cancelled')).status).toBe('cancelled')
+    expect(
+      await tenant(f.org, (t) => t.rows('select kind from staff_alerts where acknowledged_at is null')),
+    ).toEqual([])
   } finally {
     await f.cleanup()
   }

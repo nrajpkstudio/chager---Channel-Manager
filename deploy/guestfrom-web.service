@@ -1,0 +1,26 @@
+[Unit]
+Description=Guestfrom website
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+User=guestfrom
+WorkingDirectory=/srv/guestfrom/current/apps/web
+EnvironmentFile=/srv/guestfrom/guestfrom.env
+Environment=NODE_ENV=production
+ExecStart=/opt/node24/bin/node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3200
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+# Other sites share this machine, so Guestfrom gives way to them.
+MemoryMax=1G
+CPUWeight=50
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ReadWritePaths=/srv/guestfrom/current/apps/web/.next
+
+[Install]
+WantedBy=multi-user.target

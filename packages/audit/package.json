@@ -1,0 +1,6 @@
+{
+  "name": "@guestfrom/audit",
+  "private": true,
+  "type": "module",
+  "exports": "./index.ts"
+}

@@ -7,24 +7,26 @@ export type Unit = {
   type: string
   property: string
   city: string
-  price: number
+  price: number | null
   plan: string
 }
 export type Stay = {
   id: string
   guest: string
-  unit: string
+  unit: string | null
+  type: string
   start: string
   end: string
   status: string
   amount: number
+  paid: number
   currency: string
   channel: string
 }
 export type Rate = {
   plan: string
   day: string
-  price: number
+  price: number | null
   min: number
   cta: boolean
   ctd: boolean
@@ -42,9 +44,10 @@ export type Data = {
   org: {
     name: string
     default_currency: string
-    tax_percentage: string
-    tourism_fee: string
-    billing_status: string
+    today: string
+    tax_percentage: string | null
+    tourism_fee: string | null
+    billing_status: string | null
   }
   user: string
   role: string
@@ -61,10 +64,39 @@ export type Data = {
     rooms: number
     markup: number
   }[]
-  logs: { code: number; ms: number; stamp: string; direction: string }[]
+  logs: {
+    code: number | null
+    ms: number | null
+    stamp: string
+    direction: string
+    path?: string | null
+    task?: string | null
+  }[]
+  tasks: { unit: string; reason: string; due: string }[]
+  alerts: { id: string; severity: string; kind: string; message: string; stamp: string }[]
   payments: boolean
   vapid?: string
 }
+export type Property = {
+  id: string
+  name: string
+  kind: string
+  connected: boolean
+  email: string | null
+  phone: string | null
+  address: string | null
+  city: string | null
+  region: string | null
+  postal_code: string | null
+  rooms: {
+    id: string
+    name: string
+    occupancy: number
+    units: number
+    plans: { id: string; name: string; price: number; main: boolean }[]
+  }[]
+}
+export type Rooms = { channex: boolean; properties: Property[] }
 export type Selection = { unit: string; start: string; end: string }
 export type Mode =
   | 'rate'
@@ -76,9 +108,11 @@ export type Mode =
   | 'settings'
   | 'logs'
   | 'connect'
+  | 'room'
+  | 'plan'
+  | 'rates'
   | 'search'
 export type Save = (input: Record<string, unknown>, close?: boolean) => Promise<boolean>
-export const today = () => new Date().toISOString().slice(0, 10)
 export const plus = (day: string, n: number) =>
   new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10)
 export const diff = (a: string, b: string) => Math.round((Date.parse(a) - Date.parse(b)) / 86400000)
@@ -86,20 +120,22 @@ export const fmt = (
   day: string,
   opts: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' },
 ) => new Date(day).toLocaleDateString('en-US', { timeZone: 'UTC', ...opts })
-export const amount = (value: number, currency = 'USD') =>
-  value.toLocaleString('en-US', {
-    currency,
-    style: 'currency',
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  })
+export const amount = (value: number | null, currency = 'USD') =>
+  value === null
+    ? ''
+    : value.toLocaleString('en-US', {
+        currency,
+        style: 'currency',
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 2,
+      })
 export async function api<T>(route: string, data?: unknown): Promise<T> {
   const r = await fetch(
     '/api/' + route,
     data
       ? {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-chager': '1' },
+          headers: { 'Content-Type': 'application/json', 'x-guestfrom': '1' },
           body: JSON.stringify(data),
         }
       : { cache: 'no-store' },
