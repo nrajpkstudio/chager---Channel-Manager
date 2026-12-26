@@ -26,6 +26,8 @@ export default function Navigation() {
           name={name}
           options={{
             title,
+            // Housekeeping works from its room list. Nothing else is sent to that role.
+            ...(data.role === 'housekeeping' && name !== 'index' ? { href: null } : {}),
             tabBarBadge: name === 'inbox' && unread ? unread : undefined,
             tabBarBadgeStyle: { backgroundColor: '#12675D', color: 'white' },
             tabBarIcon: ({ color }) => <Feather name={icon} size={21} color={color} />,

@@ -1,19 +1,29 @@
 {
   "expo": {
-    "name": "Chager",
-    "slug": "chager-mobile",
-    "scheme": "chager",
+    "name": "Guestfrom",
+    "slug": "guestfrom-mobile",
+    "scheme": "guestfrom",
     "version": "1.0.0",
     "platforms": ["ios", "android"],
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "backgroundColor": "#FAFAFA",
     "ios": {
-      "bundleIdentifier": "com.chager.mobile",
+      "bundleIdentifier": "com.guestfrom.mobile",
+      "buildNumber": "2",
       "infoPlist": {
-        "NSFaceIDUsageDescription": "Unlock your saved Chager session with Face ID."
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSFaceIDUsageDescription": "Unlock your saved Guestfrom session with Face ID."
       }
     },
-    "android": { "package": "com.chager.mobile" },
+    "android": {
+      "package": "com.guestfrom.mobile",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "monochromeImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#11675d"
+      }
+    },
     "plugins": ["expo-router", "expo-secure-store", "expo-local-authentication", "expo-notifications"]
   }
 }

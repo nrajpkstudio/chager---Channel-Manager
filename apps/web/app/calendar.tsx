@@ -9,7 +9,6 @@ import {
   SlidersHorizontal,
 } from 'lucide-react'
 import {
-  today,
   plus,
   fmt,
   diff,
@@ -40,7 +39,7 @@ export function Calendar({
   jump: string
 }) {
   const scroll = useRef<HTMLDivElement>(null)
-  const now = today(),
+  const now = data.org.today,
     origin = plus(now, -90)
   const [filter, setFilter] = useState(''),
     [offset, setOffset] = useState(89),
@@ -61,6 +60,7 @@ export function Calendar({
   const index = useMemo(() => {
     const byRoom = new Map<string, Stay[]>()
     for (const b of data.bookings) {
+      if (!b.unit) continue
       const list = byRoom.get(b.unit) ?? []
       list.push(b)
       byRoom.set(b.unit, list)

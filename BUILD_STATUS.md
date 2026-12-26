@@ -1,4 +1,4 @@
-# Chager build checkpoints
+# Guestfrom build checkpoints
 
 1. Passed — PostgreSQL 16.13 + Redis 7.4.2 native. Drizzle migrations applied twice. Type check and Vitest exited 0 (3 tests). One booking, 49 exclusion violations, unfiltered RLS reads, forged writes and envelope integrity verified.
 2. Passed — Seven Vitest tests and type check exited 0. Adjacency, contention, nightly inventory, cycles, missing prices, markup, rounding and taxes verified.
@@ -6,9 +6,13 @@
 4. Passed — Next.js 15.5.31 production build exited 0. Chromium desktop and mobile passed with zero console or runtime errors, including drag edits, booking, blocking, palette, inbox and local OAuth through Go live.
 5. Passed — `pnpm verify:all` exited 0 in the default shell. Strict TypeScript and ESLint passed. All 12 tests across four files passed. `pnpm --filter web build` and `pnpm browser` also exited 0 after the final changes.
 
+## Production hardening checkpoint
+
+Access control, channel delivery, inventory rules, billing events and team management were hardened against the 61-item audit. [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) has the status, evidence and gaps for each item. Verified on macOS with PostgreSQL 16.13, Redis 7.4.2 and an application login that owns nothing.
+
 ## Native mobile checkpoint
 
-Chager mobile uses Expo SDK 55, React Native 0.83, Expo Router and NativeWind. The API and app import the same Zod contracts from `packages/shared`. The web app still uses its original cookie login. The worker still delivers queued replies through configured channel connections.
+Guestfrom mobile uses Expo SDK 55, React Native 0.83, Expo Router and NativeWind. The API and app import the same Zod contracts from `packages/shared`. The web app still uses its original cookie login. The worker still delivers queued replies through configured channel connections.
 
 **Verified on Linux against base `aed44d9` with local changes.** The native installer built PostgreSQL 16.13 and Redis 7.4.2. Migrations ran twice and the demo seed loaded. A live HTTP login and workspace read returned 15 rooms, 90 stays, six messages and two channel connections.
 
@@ -30,7 +34,7 @@ pnpm exec turbo run dev --filter=api --filter=worker
 
 `pnpm db:setup` checks or installs the native services, migrates and seeds the demo. On a workstation with existing PostgreSQL 16 and Redis instances, run `pnpm migrate && pnpm seed` instead. Keep the processes running. The API binds to `127.0.0.1:4000`. The worker processes the sync and message queues. Use one worker per development workspace.
 
-In a development build with no `AUTH_USERS` configured on the development API, tap **Open local demo**. Keep this API private because the demo grants owner access. For an authenticated workspace, provision the member and configure `AUTH_USERS` and `SESSION_KEY` as described in README.md. Sign in with the user ID, password and current six-digit authenticator code. **Use biometric unlock** saves the eight-hour bearer session to SecureStore and locks the app when it enters the background. Without that option, the session stays in memory. Sign out clears the saved session and attempts to unregister this device.
+The mobile app always needs a real sign-in. Provision a workspace as described in README.md and accept the invitation. To explore with sample properties and stays, fill that workspace with `SEED_ORG=<workspace id> pnpm seed`. Sign in with the email, password and current six-digit authenticator code. **Use biometric unlock** saves the eight-hour bearer session to SecureStore and locks the app when it enters the background. Without that option, the session stays in memory. Sign out clears the saved session and attempts to unregister this device.
 
 ### iOS Simulator
 
@@ -76,7 +80,7 @@ Scan the QR code with the iOS camera or Expo Go on Android. For a simulator or e
 
 ### EAS builds and push setup
 
-Run these commands from `apps/mobile`. Verify ownership of `com.chager.mobile` or change both identifiers in `app.json` before linking. Use an Expo account with access to the intended project.
+Run these commands from `apps/mobile`. Verify ownership of `com.guestfrom.mobile` or change both identifiers in `app.json` before linking. Use an Expo account with access to the intended project.
 
 ```sh
 npx eas-cli@latest login
@@ -125,7 +129,7 @@ On a physical device tap **Inbox → Alerts**, grant notification permission and
 
 - Pull down on Home to reload. Check the organization's date, arrivals, departures and room status. The app refreshes every 15 seconds in the foreground and when returning to the app.
 - Tap a calendar cell and choose a quick adjustment, block or unblock. Rates apply to the room type. Blocks affect one door and unblocking preserves neighboring nights. Enter a custom rate or minimum and tap **Save rate and stay** for precise values.
-- Open a guest thread, review the reservation card, choose a template, then send. The inbox displays existing Airbnb, Booking.com and Direct conversations. Delivery depends on a configured connection for that channel. The demo seed includes only OTA messages.
+- Open a guest thread, review the reservation card, choose a template, then send. The inbox displays existing Airbnb, Booking.com and Direct conversations. Delivery depends on a configured connection for that channel. The sample data includes only OTA messages.
 - Open Channels and tap **Resync all channels** to retry failures and enqueue inventory updates. Actions follow the server's role permissions.
 
 ### Repeat verification

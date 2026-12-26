@@ -1,10 +1,11 @@
 import { FlatList, Pressable, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { housekeeping, type Unit, type Stay } from '@chager/shared'
+import { housekeeping, type Unit, type Stay } from '@guestfrom/shared'
 import { useAuth } from '../../src/session'
 import { useWorkspace } from '../../src/workspace'
 import { tabular, Button, Card, Heading, Pill, Section, dateLabel } from '../../src/ui'
 import { Health } from '../../src/health'
+import { PolicyLinks } from '../../src/policy'
 
 function Agenda({ title, stays }: { title: string; stays: Stay[] }) {
   const { data } = useWorkspace()
@@ -26,7 +27,8 @@ function Agenda({ title, stays }: { title: string; stays: Stay[] }) {
               <View className="flex-1 gap-1">
                 <Text className="text-base font-semibold text-ink">{stay.guest}</Text>
                 <Text style={tabular} className="text-muted">
-                  {unit?.property} · Room {unit?.number} {stay.status === 'hold' ? '· Hold' : ''}
+                  {unit ? unit.property + ' · Room ' + unit.number : 'Overbooked · No room'}
+                  {stay.status === 'hold' ? ' · Hold' : ''}
                 </Text>
               </View>
               <Pill name={stay.channel} />
@@ -93,7 +95,8 @@ export function Turnover({ unit }: { unit: Unit }) {
   )
 }
 export default function Today() {
-  const { data, refresh, refreshing } = useWorkspace()
+  const { data, refresh, refreshing, save, can, busy } = useWorkspace()
+  const rooms = data.role === 'housekeeping'
   const { logout } = useAuth()
   const today = data.org.today,
     stays = data.bookings.filter((b) => b.status !== 'blocked')
@@ -120,14 +123,37 @@ export default function Today() {
               <Text className="text-base text-muted mb-2">
                 {dateLabel(today, { weekday: 'long', month: 'long', day: 'numeric' })}
               </Text>
-              <Health />
-              <Agenda title="Check-ins" stays={arrivals} />
-              <Agenda title="Check-outs" stays={departures} />
+              {!rooms && (
+                <>
+                  <Health />
+                  {data.alerts.map((alert) => (
+                    <Card key={alert.id}>
+                      <Text
+                        accessibilityRole={alert.severity === 'high' ? 'alert' : undefined}
+                        className={alert.severity === 'high' ? 'text-clay' : 'text-ink'}
+                      >
+                        {alert.message}
+                      </Text>
+                      {can('alert_ack') && (
+                        <Button
+                          quiet
+                          label="Dismiss"
+                          disabled={busy}
+                          onPress={() => void save({ action: 'alert_ack', id: alert.id })}
+                        />
+                      )}
+                    </Card>
+                  ))}
+                  <Agenda title="Check-ins" stays={arrivals} />
+                  <Agenda title="Check-outs" stays={departures} />
+                </>
+              )}
               <Section>Housekeeping · {units.length}</Section>
             </View>
           </>
         }
         ListEmptyComponent={<Text className="text-muted px-5">No active rooms</Text>}
+        ListFooterComponent={<PolicyLinks />}
         renderItem={({ item }) => (
           <View className="px-5 mb-3">
             <Turnover unit={item} />
