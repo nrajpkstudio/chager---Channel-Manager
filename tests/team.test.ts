@@ -109,7 +109,7 @@ it('L05 manages doors: add several, assign, and never retire one with a stay ahe
     ).rejects.toMatchObject({ statusCode: 403 })
     expect(
       await tenant(f.org, (tx) =>
-        tx.rows('select reason from ari_outbox where reason in ($1,$2) order by reason', [
+        tx.rows('select reason from ari_outbox where reason in ($1,$2) order by reason collate "C"', [
           'units_added',
           'unit_status',
         ]),
