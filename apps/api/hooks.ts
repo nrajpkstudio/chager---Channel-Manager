@@ -6,6 +6,7 @@ import { production } from '../../packages/config'
 import { serves, tenant } from '../../packages/db'
 import { hookKey, verify } from '../../packages/security'
 import { stripeEvent } from './stripe'
+import { supportMail } from './support'
 const tolerance = 300000
 // Channex keeps retrying an event for a day. A repeat is harmless: it only names a booking, which is then fetched.
 const retried = 25 * 3600000
@@ -72,6 +73,7 @@ export async function hooks(app: FastifyInstance) {
   app.post('/hooks/stripe', async (req) =>
     stripeEvent(z.string().parse(req.body), String(req.headers['stripe-signature'] ?? '')),
   )
+  app.post('/hooks/resend', async (req) => supportMail(z.string().parse(req.body), req.headers))
   app.post('/hooks/:org/:provider', async (req, reply) => {
     const { org, provider } = z
       .object({ org: z.uuid(), provider: z.enum(['mock', 'channex']) })

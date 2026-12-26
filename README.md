@@ -105,10 +105,17 @@ The app does not offer sign-up, only sign-in and password reset. Apple requires 
 | `WEBHOOK_SECRET_PREVIOUS`                                | none        | Keeps old webhook signatures valid during a rotation.                                                                                                 |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`             | none        | Usage metering, guest payment links and the signed `/api/hooks/stripe` endpoint.                                                                      |
 | `RESEND_API_KEY`, `MAIL_FROM`                            | none        | Invitations and sign-up emails (API only). Verify the sending domain in Resend first. Example sender: `Guestfrom <invites@guestfrom.app>`.            |
+| `RESEND_WEBHOOK_SECRET`, `SUPPORT_FORWARD_TO`            | none        | Passes mail for `support@` on the `APP_ORIGIN` domain to this mailbox (API only). See Support mail below.                                             |
 | `CHANNEX_API_KEY`, `CHANNEX_URL`                         | none        | Channel connections. Set both, for the API and worker.                                                                                                |
 | `SIGN_UP=open`                                           | closed      | Lets anyone create a workspace at `/signup` (API only). Needs email and `ORG_IDS=all`.                                                                |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | none        | Browser notifications.                                                                                                                                |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`                            | none        | Worker traces.                                                                                                                                        |
+
+### Support mail
+
+Resend receives mail for the domain but tells nobody. To pass support mail on, add a webhook in Resend for the `email.received` event with the address `<APP_ORIGIN>/api/hooks/resend`. Put its signing secret in `RESEND_WEBHOOK_SECRET` and the mailbox in `SUPPORT_FORWARD_TO`, then restart the API. The Resend key needs full access, because a sending key cannot read received mail.
+
+Each email arrives from `support@` with the writer's address on the first line, and a reply goes to the writer. Attachments are included. Mail for any other address stays in Resend. If passing it on fails, Resend tries again for about a day, and the original stays in Resend.
 
 ### People
 

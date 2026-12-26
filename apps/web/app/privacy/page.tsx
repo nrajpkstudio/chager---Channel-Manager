@@ -43,6 +43,9 @@ export default function Privacy() {
           <b>Messages.</b> Conversations between your team and guests, including links to attachments.
         </li>
         <li>
+          <b>Support emails.</b> Your address and what you write or attach when you contact us.
+        </li>
+        <li>
           <b>Activity records.</b> Sign-ins and changes made in a workspace, with the user, time, IP
           address and browser or app version.
         </li>
@@ -88,7 +91,10 @@ export default function Privacy() {
           bookings and messages pass to and from the channels a property chooses to connect.
         </li>
         <li>
-          <b>Resend</b> delivers account emails.
+          <b>Resend</b> delivers account emails and receives the emails you send to support.
+        </li>
+        <li>
+          <b>Google</b> hosts the mailbox where we read support emails.
         </li>
         <li>
           <b>Stripe</b> handles billing and guest payments. Card details go to Stripe, and we never

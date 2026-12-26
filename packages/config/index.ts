@@ -49,9 +49,14 @@ export function productionProblems(env: Env, service: 'api' | 'worker'): string[
     if (env.ORG_IDS !== 'all') problems.push('ORG_IDS must be all when SIGN_UP is open')
   }
   // Half a setup would silently send nothing.
-  if (service === 'api' && (env.RESEND_API_KEY || env.MAIL_FROM || env.SIGN_UP)) {
+  const forwards = env.RESEND_WEBHOOK_SECRET || env.SUPPORT_FORWARD_TO
+  if (service === 'api' && (env.RESEND_API_KEY || env.MAIL_FROM || env.SIGN_UP || forwards)) {
     need('RESEND_API_KEY', () => true, '')
     need('MAIL_FROM', (v) => /^[^<>]+@[^<>]+$|<[^<>]+@[^<>]+>$/.test(v), 'must contain a sender address')
+  }
+  if (service === 'api' && forwards) {
+    need('RESEND_WEBHOOK_SECRET', (v) => /^whsec_./.test(v), 'must be the signing secret from Resend')
+    need('SUPPORT_FORWARD_TO', (v) => z.email().safeParse(v).success, 'must be an email address')
   }
   if (env.CHANNEX_API_KEY)
     need('CHANNEX_URL', (v) => URL.parse(v)?.protocol === 'https:', 'must be an https address')

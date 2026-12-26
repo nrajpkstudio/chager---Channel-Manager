@@ -1,6 +1,15 @@
 import { assertNoTransaction } from '../db'
 import { log, reason } from '../log'
-export type Mail = { to: string; subject: string; text: string; html: string; key: string }
+export type Mail = {
+  to: string
+  subject: string
+  text: string
+  html?: string
+  key: string
+  from?: string
+  reply_to?: string[]
+  attachments?: { filename: string; path: string; content_id?: string }[]
+}
 export const mailReady = () => !!process.env.RESEND_API_KEY && !!process.env.MAIL_FROM
 const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }
 export const escapeHtml = (text: string) => text.replace(/[&<>"]/g, (c) => entities[c])
